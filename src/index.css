@@ -20,6 +20,208 @@ body {
   -moz-osx-font-smoothing: grayscale;
   background-color: var(--color-brand-secondary);
   color: #171717;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+/*
+ * Modo oscuro — monocromático: negros, grises y blancos puros (sin matiz azul ni cálido).
+ * Se redefinen las variables de Tailwind (grises, stone y colores de estado), de modo que las
+ * clases existentes (text-gray-500, border-gray-200, bg-red-50…) cambian solas, sin !important.
+ * `text-white`/`bg-black` no se tocan: se usan sobre fotos y deben seguir siendo blancos/negros.
+ * Solo el rojo (errores) y el verde (confirmaciones) conservan color; "reservada" y las
+ * advertencias pasan a escala de grises.
+ */
+html.dark {
+  color-scheme: dark;
+
+  --surface-page: #0a0a0a;
+  --surface-card: #141414;
+  --surface-raised: #1c1c1c;
+  --line: #262626;
+  --line-strong: #3a3a3a;
+  --ink: #fafafa;
+  --ink-muted: #a3a3a3;
+  --on-primary: #0a0a0a;
+
+  --color-brand-primary: var(--ink);
+  --color-brand-secondary: var(--surface-page);
+  --color-brand-accent: var(--surface-raised);
+  --color-brand-accent-hover: var(--line);
+  --color-card: var(--surface-card);
+  --color-border: var(--line);
+
+  /* Grises y stone: misma escala neutra (50 = superficie sutil … 900 = texto principal) */
+  --color-gray-50: #171717;
+  --color-gray-100: #1c1c1c;
+  --color-gray-200: #262626;
+  --color-gray-300: #3a3a3a;
+  --color-gray-400: #737373;
+  --color-gray-500: #a3a3a3;
+  --color-gray-600: #b5b5b5;
+  --color-gray-700: #d4d4d4;
+  --color-gray-800: #e5e5e5;
+  --color-gray-900: #fafafa;
+  --color-stone-50: #171717;
+  --color-stone-100: #1c1c1c;
+  --color-stone-200: #262626;
+  --color-stone-300: #3a3a3a;
+  --color-stone-400: #737373;
+  --color-stone-500: #a3a3a3;
+  --color-stone-600: #b5b5b5;
+  --color-stone-700: #d4d4d4;
+  --color-stone-800: #e5e5e5;
+  --color-stone-900: #fafafa;
+
+  /* Rojo: errores y acciones destructivas */
+  --color-red-50: #1f1212;
+  --color-red-100: #2b1716;
+  --color-red-200: #4a2220;
+  --color-red-300: #6e2f2b;
+  --color-red-400: #d9695c;
+  --color-red-500: #e5786b;
+  --color-red-600: #ef8b7f;
+  --color-red-700: #f4a398;
+  --color-red-800: #f8bdb4;
+  --color-red-900: #fcd9d3;
+
+  /* Verde: confirmaciones y "en salón" */
+  --color-emerald-50: #101a15;
+  --color-emerald-100: #15221b;
+  --color-emerald-200: #1f3329;
+  --color-emerald-300: #2f4f3e;
+  --color-emerald-400: #4fa376;
+  --color-emerald-500: #5cb487;
+  --color-emerald-600: #6cc197;
+  --color-emerald-700: #86d1ab;
+  --color-emerald-800: #a6e0c3;
+  --color-emerald-900: #c6ecd9;
+
+  /* Azul (reservada / pendiente) y ámbar (advertencias): escala de grises */
+  --color-blue-50: #1a1a1a;
+  --color-blue-100: #222222;
+  --color-blue-200: #333333;
+  --color-blue-300: #4a4a4a;
+  --color-blue-400: #8a8a8a;
+  --color-blue-500: #a3a3a3;
+  --color-blue-600: #bdbdbd;
+  --color-blue-700: #d4d4d4;
+  --color-blue-800: #e5e5e5;
+  --color-blue-900: #f5f5f5;
+  --color-amber-50: #1a1a1a;
+  --color-amber-100: #222222;
+  --color-amber-200: #333333;
+  --color-amber-300: #4a4a4a;
+  --color-amber-400: #8a8a8a;
+  --color-amber-500: #a3a3a3;
+  --color-amber-600: #bdbdbd;
+  --color-amber-700: #d4d4d4;
+  --color-amber-800: #e5e5e5;
+  --color-amber-900: #f5f5f5;
+}
+
+html.dark body {
+  background-color: var(--surface-page);
+  color: var(--ink);
+}
+
+html.dark ::selection {
+  background-color: rgb(255 255 255 / 25%);
+}
+
+html.dark :focus-visible {
+  outline-color: var(--ink-muted);
+}
+
+/* El borde por defecto de Tailwind 4 es currentColor: en oscuro se usa la línea cálida.
+   Va en `base` para que cualquier clase border-* siga ganando. */
+@layer base {
+  html.dark *,
+  html.dark ::before,
+  html.dark ::after {
+    border-color: var(--line);
+  }
+}
+
+/* Superficies. Con :where() no suben la especificidad, así que hover:/focus: siguen funcionando. */
+@layer utilities {
+  :where(html.dark) .bg-white,
+  :where(html.dark) .bg-card {
+    background-color: var(--surface-card);
+  }
+
+  :where(html.dark) .bg-white\/50,
+  :where(html.dark) .bg-white\/60,
+  :where(html.dark) .bg-white\/80,
+  :where(html.dark) .bg-white\/90,
+  :where(html.dark) .bg-white\/95 {
+    background-color: color-mix(in oklab, var(--surface-card) 85%, transparent);
+  }
+
+  /* Botones y chips rellenos: la tinta clara de oscuro lleva texto oscuro */
+  :where(html.dark) .bg-brand-primary {
+    color: var(--on-primary);
+  }
+
+  :where(html.dark) .hover\:bg-black:hover {
+    background-color: #ffffff;
+  }
+
+  /* Acciones destructivas rellenas: rojo apagado con texto blanco */
+  :where(html.dark) .bg-red-700,
+  :where(html.dark) .bg-red-600 {
+    background-color: #c4473c;
+  }
+
+  :where(html.dark) .hover\:bg-red-800:hover,
+  :where(html.dark) .hover\:bg-red-700:hover {
+    background-color: #aa3b32;
+  }
+
+  /* Panel claro del cobro (estilo pasarela) */
+  :where(html.dark) .bg-\[\#f6f9fc\] {
+    background-color: var(--surface-raised);
+  }
+}
+
+html.dark input:not([type='checkbox']):not([type='radio']),
+html.dark textarea,
+html.dark select {
+  background-color: var(--surface-raised);
+  color: var(--ink);
+  color-scheme: dark;
+}
+
+html.dark input.bg-transparent {
+  background-color: transparent;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: var(--ink-muted);
+}
+
+html.dark .shadow-sm,
+html.dark .shadow-md,
+html.dark .shadow-lg,
+html.dark .shadow-xl,
+html.dark .shadow-2xl {
+  --tw-shadow-color: rgb(0 0 0 / 45%);
+}
+
+html.dark img {
+  filter: brightness(0.92);
+}
+
+/* Planos de mesas: cuadrícula y áreas en tonos oscuros (los colores de área vienen en línea) */
+html.dark [data-plan='canvas'] {
+  background-color: var(--surface-card);
+  background-image: radial-gradient(#2c2c2c 1px, transparent 1px) !important;
+}
+
+html.dark [data-plan='area'] {
+  background-color: rgb(255 255 255 / 3.5%) !important;
+  border-color: var(--line-strong);
+  color: var(--ink-muted);
 }
 
 h1, h2, h3, h4, h5, h6, .font-heading {
@@ -35,11 +237,19 @@ h1, h2, h3, h4, h5, h6, .font-heading {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #d6d3d1;
   border-radius: 10px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #a8a29e;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: #3a3a3a;
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #555555;
 }
 
 .hide-scrollbar::-webkit-scrollbar {
@@ -48,4 +258,16 @@ h1, h2, h3, h4, h5, h6, .font-heading {
 .hide-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* Selects nativos: flecha propia con separación del borde (la nativa queda pegada) */
+select:not(.appearance-none) {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
+  background-repeat: no-repeat;
+  background-position: right 1rem center;
+  background-size: 1rem 1rem;
+  padding-right: 2.75rem;
+  cursor: pointer;
 }
