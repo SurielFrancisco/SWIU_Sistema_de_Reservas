@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole, Mail, User, UtensilsCrossed } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole, Mail, User } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { RESTAURANTS_LIST } from '../restaurants/repository';
 import { useAppDispatch } from '@/app/hooks';
 import { signIn } from './store/authSlice';
 import { register } from '@/lib/api/auth';
+import BrandLogo from '@/components/BrandLogo';
 
 // Imagen diferente a la del login para dar variedad
 const HERO_IMAGE = RESTAURANTS_LIST[1]?.image ?? RESTAURANTS_LIST[0].image;
@@ -29,8 +30,8 @@ export default function RegisterView() {
       setPasswordError('Las contraseñas no coinciden.');
       return;
     }
-    if (password.length < 6) {
-      setPasswordError('La contraseña debe tener al menos 6 caracteres.');
+    if (password.length < 8) {
+      setPasswordError('La contraseña debe tener al menos 8 caracteres.');
       return;
     }
 
@@ -59,12 +60,7 @@ export default function RegisterView() {
         <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-black/20" />
         <div className="absolute -left-24 -top-24 h-72 w-72 rounded-full bg-white/15 blur-3xl" />
 
-        <div
-          className="relative z-10 m-8 flex w-fit items-center gap-2 text-white"
-        >
-          <UtensilsCrossed className="h-8 w-8" />
-          <span className="font-serif text-2xl font-bold tracking-tight">SDReservas</span>
-        </div>
+        <BrandLogo tone="light" className="relative z-10 m-8 w-fit" />
 
         <div className="relative z-10 max-w-xl px-12 pb-14 text-white">
           <p className="mb-5 inline-flex rounded-full border border-white/30 bg-white/15 px-3 py-1.5 text-sm font-medium backdrop-blur-sm">
@@ -85,11 +81,13 @@ export default function RegisterView() {
         {/* Volver — solo visible en móvil */}
         <Link
           to="/login"
-          className="absolute left-5 top-6 z-10 inline-flex items-center gap-2 text-sm font-medium text-gray-500 transition-colors hover:text-brand-primary sm:left-8 sm:top-8 lg:hidden"
+          className="absolute right-5 top-6 z-10 inline-flex items-center gap-2 text-sm font-medium text-gray-500 transition-colors hover:text-brand-primary sm:right-8 sm:top-8 lg:hidden"
         >
           <ArrowLeft className="h-4 w-4" />
           Iniciar sesión
         </Link>
+
+        <BrandLogo className="absolute left-5 top-6 z-10 sm:left-8 sm:top-8 lg:hidden" />
 
         <motion.div
           initial={{ opacity: 0, y: 18 }}
@@ -97,11 +95,6 @@ export default function RegisterView() {
           transition={{ duration: 0.45, ease: 'easeOut' }}
           className="relative z-10 w-full max-w-md"
         >
-          {/* Logo — solo en móvil */}
-          <div className="mb-10 flex items-center gap-2 lg:hidden">
-            <UtensilsCrossed className="h-7 w-7" />
-            <span className="font-serif text-2xl font-bold tracking-tight">SDReservas</span>
-          </div>
 
           {/* Encabezado */}
           <div className="mb-8">
@@ -160,7 +153,7 @@ export default function RegisterView() {
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="new-password"
                   required
-                  placeholder="Mínimo 6 caracteres"
+                  placeholder="Mínimo 8 caracteres"
                   value={password}
                   onChange={(e) => { setPassword(e.target.value); setPasswordError(''); }}
                   className="h-full min-w-0 flex-1 bg-transparent text-brand-primary outline-none placeholder:text-gray-400"

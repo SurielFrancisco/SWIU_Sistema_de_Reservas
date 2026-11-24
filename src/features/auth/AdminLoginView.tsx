@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,7 +8,6 @@ import {
   LockKeyhole,
   Mail,
   ShieldCheck,
-  UtensilsCrossed,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useAppDispatch } from '@/app/hooks';
@@ -16,9 +15,13 @@ import { getRestaurant, getRestaurants, mapManagedRestaurant } from '@/lib/api/r
 import { login } from '@/lib/api/auth';
 import { hydrateAdmin } from '../admin/store/adminSlice';
 import { signIn } from './store/authSlice';
+import { getRestaurantHoursMessage, isRestaurantOpen } from '@/lib/restaurantHours';
+import BrandLogo from '@/components/BrandLogo';
 
 export default function AdminLoginView() {
   const navigate   = useNavigate();
+  const location   = useLocation();
+  const accessMessage = (location.state as { accessMessage?: string } | null)?.accessMessage ?? '';
   const dispatch   = useAppDispatch();
   const [email,        setEmail       ] = useState('');
   const [password,     setPassword    ] = useState('');
@@ -39,13 +42,12 @@ export default function AdminLoginView() {
         throw new Error('Esta cuenta de personal no tiene un restaurante asignado.');
       }
       const details = await Promise.all(restaurantes.map(({ id }) => getRestaurant(id, response.token)));
-      const mapped = details.map(({ restaurante }, index) => mapManagedRestaurant(
-        restaurante,
-        response.user.email,
-        `https://images.unsplash.com/photo-${['1515003197210-e0cd71810b5f', '1517248135467-4c7edcad34c4', '1414235077428-338989a2e8c0'][index % 3]}?auto=format&fit=crop&w=1200&q=80`,
-      ));
+      const mapped = details.map(({ restaurante }) => mapManagedRestaurant(restaurante, response.user.email));
       dispatch(hydrateAdmin({ restaurants: mapped, employees: [] }));
       const restaurantId = mapped[0]?.id;
+      if (role !== 'admin' && !isRestaurantOpen(mapped[0])) {
+        throw new Error(`El restaurante está fuera de horario. ${getRestaurantHoursMessage(mapped[0])}`);
+      }
       dispatch(signIn({
         token: response.token,
         userId: response.user.id,
@@ -80,12 +82,7 @@ export default function AdminLoginView() {
         <div className="absolute -left-32 top-1/3 h-[480px] w-[480px] rounded-full bg-brand-primary/20 blur-[120px]" />
 
         {/* Logo */}
-        <div
-          className="relative z-10 m-8 flex w-fit items-center gap-2 text-white"
-        >
-          <UtensilsCrossed className="h-8 w-8" />
-          <span className="font-serif text-2xl font-bold tracking-tight">SDReservas</span>
-        </div>
+        <BrandLogo tone="light" className="relative z-10 m-8 w-fit" />
 
         {/* Copy inferior */}
         <div className="relative z-10 px-12 pb-14 text-white">
@@ -132,11 +129,13 @@ export default function AdminLoginView() {
         {/* Volver — solo visible en móvil */}
         <Link
           to="/login"
-          className="absolute left-5 top-6 z-10 inline-flex items-center gap-2 text-sm font-medium text-gray-500 transition-colors hover:text-brand-primary sm:left-8 sm:top-8 lg:hidden"
+          className="absolute right-5 top-6 z-10 inline-flex items-center gap-2 text-sm font-medium text-gray-500 transition-colors hover:text-brand-primary sm:right-8 sm:top-8 lg:hidden"
         >
           <ArrowLeft className="h-4 w-4" />
           Volver
         </Link>
+
+        <BrandLogo className="absolute left-5 top-6 z-10 sm:left-8 sm:top-8 lg:hidden" />
 
         <motion.div
           initial={{ opacity: 0, y: 18 }}
@@ -144,11 +143,6 @@ export default function AdminLoginView() {
           transition={{ duration: 0.45, ease: 'easeOut' }}
           className="relative z-10 w-full max-w-md"
         >
-          {/* Logo — solo móvil */}
-          <div className="mb-10 flex items-center gap-2 lg:hidden">
-            <UtensilsCrossed className="h-7 w-7" />
-            <span className="font-serif text-2xl font-bold tracking-tight">SDReservas</span>
-          </div>
 
           {/* Badge de rol */}
           <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-500 shadow-sm">
@@ -226,6 +220,9 @@ export default function AdminLoginView() {
               </span>
 
               {/* Error de credenciales */}
+              {!error && accessMessage && (
+                <p className="mt-2 text-sm text-red-500">{accessMessage}</p>
+              )}
               {error && (
                 <motion.p
                   initial={{ opacity: 0, y: -4 }}

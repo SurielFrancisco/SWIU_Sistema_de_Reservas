@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -9,11 +9,16 @@ import {
   Mail,
   ShieldCheck,
   User,
-  UtensilsCrossed,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { useAppDispatch } from '@/app/hooks';
+import { registerAdmin } from '@/lib/api/auth';
+import { signIn } from './store/authSlice';
+import BrandLogo from '@/components/BrandLogo';
 
 export default function AdminRegisterView() {
+  const navigate = useNavigate();
+  const dispatch = useAppDispatch();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -23,20 +28,35 @@ export default function AdminRegisterView() {
   const [passwordError, setPasswordError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     if (password !== confirmPassword) {
       setPasswordError('Las contraseñas no coinciden.');
       return;
     }
-    if (password.length < 6) {
-      setPasswordError('La contraseña debe tener al menos 6 caracteres.');
+    if (password.length < 8) {
+      setPasswordError('La contraseña debe tener al menos 8 caracteres.');
       return;
     }
 
-    setPasswordError('El backend todavía no expone un endpoint para registrar administradores. Solicita que un administrador cree tu cuenta.');
-    setIsLoading(false);
+    setPasswordError('');
+    setIsLoading(true);
+    try {
+      const response = await registerAdmin(name.trim(), email.trim().toLowerCase(), password);
+      dispatch(signIn({
+        token: response.token,
+        userId: response.user.id,
+        email: response.user.email,
+        role: 'admin',
+        userName: response.user.nombre,
+      }));
+      navigate('/admin', { replace: true });
+    } catch (error) {
+      setPasswordError(error instanceof Error ? error.message : 'No se pudo crear la cuenta de administrador.');
+    } finally {
+      setIsLoading(false);
+    }
   }
 
   return (
@@ -56,10 +76,7 @@ export default function AdminRegisterView() {
         <div className="absolute -left-32 top-1/3 h-[480px] w-[480px] rounded-full bg-brand-primary/20 blur-[120px]" />
 
         {/* Logo (texto estático sin redirección) */}
-        <div className="relative z-10 m-8 flex w-fit items-center gap-2 text-white">
-          <UtensilsCrossed className="h-8 w-8" />
-          <span className="font-serif text-2xl font-bold tracking-tight">SDReservas</span>
-        </div>
+        <BrandLogo tone="light" className="relative z-10 m-8 w-fit" />
 
         {/* Copy inferior */}
         <div className="relative z-10 px-12 pb-14 text-white">
@@ -85,11 +102,13 @@ export default function AdminRegisterView() {
         {/* Volver en móvil */}
         <Link
           to="/login/admin"
-          className="absolute left-5 top-6 z-10 inline-flex items-center gap-2 text-sm font-medium text-gray-500 transition-colors hover:text-brand-primary sm:left-8 sm:top-8 lg:hidden"
+          className="absolute right-5 top-6 z-10 inline-flex items-center gap-2 text-sm font-medium text-gray-500 transition-colors hover:text-brand-primary sm:right-8 sm:top-8 lg:hidden"
         >
           <ArrowLeft className="h-4 w-4" />
           Iniciar sesión
         </Link>
+
+        <BrandLogo className="absolute left-5 top-6 z-10 sm:left-8 sm:top-8 lg:hidden" />
 
         <motion.div
           initial={{ opacity: 0, y: 18 }}
@@ -97,11 +116,6 @@ export default function AdminRegisterView() {
           transition={{ duration: 0.45, ease: 'easeOut' }}
           className="relative z-10 w-full max-w-md"
         >
-          {/* Logo móvil */}
-          <div className="mb-10 flex items-center gap-2 lg:hidden">
-            <UtensilsCrossed className="h-7 w-7" />
-            <span className="font-serif text-2xl font-bold tracking-tight">SDReservas</span>
-          </div>
 
           {/* Badge */}
           <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-500 shadow-sm">
@@ -165,7 +179,7 @@ export default function AdminRegisterView() {
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="new-password"
                   required
-                  placeholder="Mínimo 6 caracteres"
+                  placeholder="Mínimo 8 caracteres"
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value);
