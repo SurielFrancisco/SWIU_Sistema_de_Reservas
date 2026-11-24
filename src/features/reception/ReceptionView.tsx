@@ -1,56 +1,104 @@
-import { useEffect, useMemo, useState } from 'react';
-import { CalendarDays, CircleAlert, Coffee, DoorOpen, LayoutGrid, Users } from 'lucide-react';
-import { Link, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Plus } from 'lucide-react';
+import { useParams } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '@/app/hooks';
 import { setTableStatus } from '@/features/admin/store/adminSlice';
-import { getRestaurantReservations } from '@/lib/api/reservations';
-import { updateTableStatus } from '@/lib/api/restaurants';
-import type { TableInfo, TableStatus } from '@/features/restaurants/types';
+import {
+  cancelReservationAsStaff,
+  checkInReservation,
+  completeReservation,
+  createWalkInReservation,
+  getRestaurantReservations,
+  markReservationNoShow,
+  type StaffReservation,
+} from '@/lib/api/reservations';
+import { getPublicRestaurant, getRestaurant, mapManagedRestaurant, updateTableStatus } from '@/lib/api/restaurants';
+import type { ManagedRestaurant, TableInfo, TableStatus } from '@/features/restaurants/types';
+import { ApiError } from '@/lib/api/client';
+import Notices from '@/components/Notices';
+import {
+  Dialog,
+  FloorPlan,
+  FloorTabs,
+  OperationsHeader,
+  PageTitle,
+  StatsRow,
+  TableStatusPicker,
+  UnavailableState,
+  fieldClass,
+  primaryButton,
+  secondaryButton,
+  statusLabel,
+} from '@/features/operations/components';
 
-const statusLabel: Record<TableStatus, string> = {
-  available: 'Disponible',
-  reserved: 'Reservada',
-  occupied: 'Ocupada',
-  'out-of-service': 'Fuera de servicio',
+type ReservationFilter = 'active' | 'upcoming' | 'in-room' | 'history' | 'all';
+
+/** Estado de una reserva: punto de color + texto. */
+const reservationStates: Record<string, { label: string; dot: string }> = {
+  UPCOMING: { label: 'Pendiente', dot: 'bg-blue-600' },
+  CHECKED_IN: { label: 'En salón', dot: 'bg-emerald-600' },
+  COMPLETED: { label: 'Completada', dot: 'bg-stone-400' },
+  CANCELLED: { label: 'Cancelada', dot: 'bg-red-600' },
+  NO_SHOW: { label: 'No asistió', dot: 'bg-amber-500' },
 };
-
-const statusStyle: Record<TableStatus, string> = {
-  available: 'border-stone-200 bg-white text-brand-primary',
-  reserved: 'border-blue-200 bg-blue-50 text-blue-800',
-  occupied: 'border-stone-200 bg-stone-100 text-stone-500',
-  'out-of-service': 'border-red-200 bg-red-50 text-red-700',
-};
-
-const tableShape: Record<TableInfo['shape'], string> = {
-  'square-2': 'h-14 w-14 rounded-xl',
-  'square-4': 'h-16 w-16 rounded-xl',
-  'round-4': 'h-16 w-16 rounded-full',
-  'rect-6': 'h-14 w-24 rounded-xl',
-  'rect-8': 'h-14 w-28 rounded-xl',
-  'large-group': 'h-20 w-28 rounded-2xl',
-};
-
-const statuses: TableStatus[] = ['available', 'reserved', 'occupied', 'out-of-service'];
 
 export default function ReceptionView() {
   const { restaurantId } = useParams();
   const dispatch = useAppDispatch();
   const auth = useAppSelector((state) => state.auth);
-  const restaurant = useAppSelector((state) =>
+  const fallbackRestaurant = useAppSelector((state) =>
     state.admin.restaurants.find((item) => item.id === restaurantId),
   );
-  const reservations = useAppSelector((state) =>
-    state.reservations.reservations.filter(
-      (item) => item.restaurantId === restaurantId && item.status === 'upcoming',
-    ),
-  );
+
+  const [restaurantData, setRestaurantData] = useState<ManagedRestaurant | null>(null);
+  const [reservations, setReservations] = useState<StaffReservation[]>([]);
   const [floorId, setFloorId] = useState('');
   const [selected, setSelected] = useState<TableInfo | null>(null);
-  const [reservationCount, setReservationCount] = useState(0);
   const [error, setError] = useState('');
+  const [actionSuccess, setActionSuccess] = useState('');
+  const [view, setView] = useState<'reservations' | 'plan'>('reservations');
+  const [reservationFilter, setReservationFilter] = useState<ReservationFilter>('active');
+
+  // Modales
+  const [showWalkInModal, setShowWalkInModal] = useState(false);
+  const [walkInName, setWalkInName] = useState('');
+  const [walkInGuests, setWalkInGuests] = useState(2);
+  const [walkInTableId, setWalkInTableId] = useState('');
+  const [walkInDuration, setWalkInDuration] = useState(90);
+
+  const [reservationToCancel, setReservationToCancel] = useState<StaffReservation | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+
+  const restaurant = restaurantData || fallbackRestaurant;
+
+  const loadData = useCallback(async () => {
+    if (!restaurantId) return;
+    setError('');
+    try {
+      if (auth.token) {
+        const { restaurante } = await getRestaurant(restaurantId, auth.token);
+        setRestaurantData(mapManagedRestaurant(restaurante, auth.email));
+        const { reservas } = await getRestaurantReservations(auth.token, restaurantId);
+        setReservations(reservas);
+      } else {
+        const { restaurante } = await getPublicRestaurant(restaurantId);
+        setRestaurantData(mapManagedRestaurant(restaurante, ''));
+      }
+    } catch (requestError) {
+      if (requestError instanceof ApiError) {
+        setError(requestError.message);
+      }
+    }
+  }, [auth.email, auth.token, restaurantId]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
   const floor =
     restaurant?.layout.floors.find((item) => item.id === floorId) ||
     restaurant?.layout.floors[0];
+
   const counts = useMemo(
     () => ({
       available: floor?.tables.filter((table) => table.status === 'available').length || 0,
@@ -60,23 +108,8 @@ export default function ReceptionView() {
     [floor],
   );
 
-  useEffect(() => {
-    if (!restaurantId || !auth.token) return;
-    getRestaurantReservations(auth.token, restaurantId, { estado: 'UPCOMING' })
-      .then(({ reservas }) => setReservationCount(reservas.length))
-      .catch((requestError) => setError(requestError instanceof Error ? requestError.message : 'No se pudieron cargar las reservas.'));
-  }, [auth.token, restaurantId]);
-
-  if (!restaurant || !floor) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-brand-secondary p-6 text-gray-500">
-        Restaurante no disponible para recepción.
-      </main>
-    );
-  }
-
   const changeStatus = async (status: TableStatus) => {
-    if (!selected) return;
+    if (!selected || !auth.token) return;
     const backendStatus = {
       available: 'AVAILABLE',
       reserved: 'RESERVED',
@@ -85,214 +118,484 @@ export default function ReceptionView() {
     } as const;
     try {
       setError('');
+      setActionSuccess('');
       await updateTableStatus(auth.token, selected.id, backendStatus[status]);
-      dispatch(setTableStatus({
-        restaurantId: restaurant.id,
-        floorId: floor.id,
-        tableId: selected.id,
-        status,
-      }));
+      if (restaurant && floor) {
+        dispatch(
+          setTableStatus({
+            restaurantId: restaurant.id,
+            floorId: floor.id,
+            tableId: selected.id,
+            status,
+          }),
+        );
+      }
       setSelected({ ...selected, status });
+      setActionSuccess(`Estado de la mesa ${selected.label} actualizado a ${statusLabel[status]}.`);
+      await loadData();
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'No se pudo actualizar la mesa.');
     }
   };
 
+  const handleCheckIn = async (reservaId: string) => {
+    if (!auth.token) return;
+    try {
+      setError('');
+      setActionSuccess('');
+      const { llegadaTardia } = await checkInReservation(auth.token, reservaId);
+      setActionSuccess(llegadaTardia ? 'Check-in registrado (llegada tardía).' : 'Check-in registrado con éxito.');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Error al registrar check-in.');
+    }
+  };
+
+  const handleComplete = async (reservaId: string) => {
+    if (!auth.token) return;
+    try {
+      setError('');
+      setActionSuccess('');
+      await completeReservation(auth.token, reservaId);
+      setActionSuccess('Reserva completada y mesa liberada.');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Error al completar la reserva.');
+    }
+  };
+
+  const handleNoShow = async (reservaId: string) => {
+    if (!auth.token) return;
+    try {
+      setError('');
+      setActionSuccess('');
+      await markReservationNoShow(auth.token, reservaId);
+      setActionSuccess('No-show registrado.');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Error al marcar no-show (se requieren 15 min de tolerancia).');
+    }
+  };
+
+  const handleCancelStaff = async () => {
+    if (!auth.token || !reservationToCancel) return;
+    if (cancelReason.trim().length < 3) {
+      setError('Debes ingresar un motivo de al menos 3 caracteres.');
+      return;
+    }
+    try {
+      setError('');
+      setActionSuccess('');
+      await cancelReservationAsStaff(auth.token, reservationToCancel.id, cancelReason.trim());
+      setReservationToCancel(null);
+      setCancelReason('');
+      setActionSuccess('Reserva cancelada por recepción.');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Error al cancelar la reserva.');
+    }
+  };
+
+  const handleCreateWalkIn = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!auth.token || !restaurantId) return;
+    if (!walkInTableId) {
+      setError('Debes seleccionar una mesa para la reserva presencial.');
+      return;
+    }
+    try {
+      setError('');
+      setActionSuccess('');
+      await createWalkInReservation(auth.token, restaurantId, {
+        nombre: walkInName.trim(),
+        personas: walkInGuests,
+        mesaIds: [walkInTableId],
+        duracion: walkInDuration,
+      });
+      setShowWalkInModal(false);
+      setWalkInName('');
+      setWalkInGuests(2);
+      setWalkInTableId('');
+      setActionSuccess('Reserva presencial creada con éxito.');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'No se pudo crear la reserva presencial.');
+    }
+  };
+
+  if (!restaurant || !floor) {
+    return (
+      <UnavailableState
+        message="Restaurante no disponible para recepción"
+        to="/admin"
+        label="Volver a administración"
+      />
+    );
+  }
+
+  const allFloorTables = floor.tables;
+
+  const activeCount = reservations.filter((r) => r.estado === 'UPCOMING' || r.estado === 'CHECKED_IN').length;
+  const filters: Array<{ value: ReservationFilter; label: string; count: number }> = [
+    { value: 'active', label: 'Activas', count: activeCount },
+    { value: 'upcoming', label: 'Pendientes', count: reservations.filter((r) => r.estado === 'UPCOMING').length },
+    { value: 'in-room', label: 'En salón', count: reservations.filter((r) => r.estado === 'CHECKED_IN').length },
+    { value: 'history', label: 'Historial', count: reservations.filter((r) => !['UPCOMING', 'CHECKED_IN'].includes(r.estado)).length },
+    { value: 'all', label: 'Todas', count: reservations.length },
+  ];
+  const visibleReservations = reservations.filter((r) => {
+    switch (reservationFilter) {
+      case 'active': return r.estado === 'UPCOMING' || r.estado === 'CHECKED_IN';
+      case 'upcoming': return r.estado === 'UPCOMING';
+      case 'in-room': return r.estado === 'CHECKED_IN';
+      case 'history': return !['UPCOMING', 'CHECKED_IN'].includes(r.estado);
+      default: return true;
+    }
+  });
+
+  const smallPrimary =
+    'h-9 rounded-full bg-brand-primary px-4 text-sm font-medium text-white transition-colors hover:bg-black';
+  const smallSecondary =
+    'h-9 rounded-full border border-border bg-white px-4 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300';
+  const smallGhost =
+    'h-9 rounded-full px-3 text-sm font-medium text-gray-500 transition-colors hover:text-red-700';
+
   return (
     <div className="min-h-screen bg-brand-secondary text-brand-primary">
-      <header className="border-b border-border bg-white px-5 py-4 md:px-8">
-        <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <Link to="/admin" className="font-serif text-xl font-medium tracking-tight">
-              SDReservas
-            </Link>
-            <span className="hidden h-5 w-px bg-border sm:block" />
-            <div className="hidden sm:block">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-400">
-                Recepción
-              </p>
-              <h1 className="font-serif text-xl">{restaurant.name}</h1>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="hidden text-sm text-gray-500 sm:inline">
-              {auth.userName || 'Equipo de recepción'}
-            </span>
-            {auth.role === 'admin' && (
-              <Link
-                to="/admin"
-                className="rounded-xl border border-border px-3 py-2 text-sm font-medium text-gray-600 transition-colors hover:bg-brand-secondary"
-              >
-                Administración
-              </Link>
-            )}
-          </div>
-        </div>
-      </header>
+      <OperationsHeader role="Recepción" restaurantName={restaurant.name}>
+        <button
+          type="button"
+          onClick={() => {
+            setShowWalkInModal(true);
+            setWalkInTableId(allFloorTables.find((t) => t.status === 'available')?.id ?? '');
+          }}
+          className={primaryButton}
+        >
+          <Plus className="h-4 w-4" /> <span className="hidden sm:inline">Reserva presencial</span>
+          <span className="sm:hidden">Presencial</span>
+        </button>
+      </OperationsHeader>
 
-      <main className="mx-auto max-w-[1600px] p-5 md:p-8">
-        <div className="mb-6">
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-400">
-            Consola operativa
-          </p>
-          <h2 className="mt-1 font-serif text-3xl md:text-4xl">Estado del salón</h2>
-          <p className="mt-1 text-sm text-gray-500">
-            Consulta la disponibilidad y actualiza el estado operativo de cada mesa.
-          </p>
+      <main className="mx-auto max-w-[1600px] p-5 md:p-8 md:pt-10">
+        <div className="mb-8 flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+          <PageTitle
+            className="min-w-0"
+            eyebrow="Consola operativa"
+            title="Estado del salón"
+            description="Registra llegadas y gestiona cada reserva."
+          />
+          <StatsRow
+            compact
+            items={[
+              { label: 'Disponibles', value: counts.available, dot: 'available' },
+              { label: 'Reservadas', value: counts.reserved, dot: 'reserved' },
+              { label: 'Ocupadas', value: counts.occupied, dot: 'occupied' },
+            ]}
+          />
         </div>
 
-        <div className="mb-6 grid gap-3 sm:grid-cols-3">
-          <Metric icon={<LayoutGrid />} label="Mesas disponibles" value={counts.available} tone="text-emerald-700" />
-          <Metric icon={<Coffee />} label="Mesas ocupadas" value={counts.occupied} tone="text-stone-500" />
-          <Metric icon={<CalendarDays />} label="Reservas próximas" value={reservationCount || reservations.length} tone="text-blue-700" />
-        </div>
+        <Notices
+          error={error}
+          success={actionSuccess}
+          onDismiss={() => {
+            setError('');
+            setActionSuccess('');
+          }}
+        />
 
-        <div className="grid gap-6 xl:grid-cols-[1fr_320px]">
-          <section className="rounded-[1.5rem] border border-border bg-white p-4 shadow-sm md:p-5">
-            {error && <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 className="font-serif text-xl">Plano de mesas</h2>
-                <p className="text-sm text-gray-500">
-                  Selecciona una mesa para actualizar su estado operativo.
-                </p>
-              </div>
-              {restaurant.layout.floors.length > 1 && (
-                <div className="flex gap-1 rounded-xl border border-border bg-brand-secondary p-1">
-                  {restaurant.layout.floors.map((item) => (
-                    <button
-                      key={item.id}
-                      onClick={() => {
-                        setFloorId(item.id);
-                        setSelected(null);
-                      }}
-                      className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                        floor.id === item.id
-                          ? 'bg-brand-primary text-white shadow-sm'
-                          : 'text-gray-500 hover:bg-white hover:text-brand-primary'
-                      }`}
-                    >
-                      {item.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div
-              className="relative h-[460px] overflow-hidden rounded-2xl border border-border bg-brand-secondary md:h-[560px]"
-              style={{
-                backgroundImage: 'radial-gradient(#e5e5e5 1px, transparent 1px)',
-                backgroundSize: '22px 22px',
-              }}
+        <nav aria-label="Secciones de recepción" className="mb-8 flex gap-8 border-b border-border">
+          {([
+            { value: 'reservations', label: 'Reservas', count: activeCount },
+            { value: 'plan', label: 'Plano de mesas' },
+          ] as const).map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              onClick={() => setView(tab.value)}
+              aria-current={view === tab.value ? 'page' : undefined}
+              className={`-mb-px border-b-2 pb-3 text-sm font-medium transition-colors ${
+                view === tab.value
+                  ? 'border-brand-primary text-brand-primary'
+                  : 'border-transparent text-gray-500 hover:text-brand-primary'
+              }`}
             >
-              {floor.areas?.map((area) => (
-                <div
-                  key={area.id}
-                  className="pointer-events-none absolute rounded-xl border border-dashed border-stone-300 p-3 font-serif text-xs text-stone-400"
-                  style={{
-                    left: `${area.position.x}%`,
-                    top: `${area.position.y}%`,
-                    width: `${area.size.width}%`,
-                    height: `${area.size.height}%`,
-                    backgroundColor: area.color || '#f5f5f4',
-                  }}
-                >
-                  {area.name}
-                </div>
-              ))}
-              {floor.tables.map((table) => (
-                <button
-                  key={table.id}
-                  onClick={() => setSelected(table)}
-                  className={`absolute z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center border text-xs font-medium shadow-sm transition-all hover:scale-105 ${tableShape[table.shape]} ${statusStyle[table.status]} ${
-                    selected?.id === table.id ? 'ring-2 ring-brand-primary/30 ring-offset-2' : ''
-                  }`}
-                  style={{ left: `${table.position.x}%`, top: `${table.position.y}%` }}
-                >
-                  <span>{table.label}</span>
-                  <span className="mt-0.5 text-[10px] opacity-70">
-                    <Users className="mr-0.5 inline h-3 w-3" />
-                    {table.capacity}
-                  </span>
-                </button>
-              ))}
-            </div>
+              {tab.label}
+              {'count' in tab && <span className="ml-2 text-xs text-gray-500">{tab.count} activas</span>}
+            </button>
+          ))}
+        </nav>
 
-            <div className="mt-4 flex flex-wrap gap-4 text-xs text-gray-500">
-              {statuses.map((status) => (
-                <span key={status} className="flex items-center gap-1.5">
-                  <i className={`h-2.5 w-2.5 rounded-full border ${statusStyle[status]}`} />
-                  {statusLabel[status]}
-                </span>
-              ))}
+        {view === 'reservations' ? (
+        <section aria-label="Reservas">
+          <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrar reservas">
+            {filters.map((item) => {
+              const active = reservationFilter === item.value;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setReservationFilter(item.value)}
+                  className={`h-10 rounded-full border px-5 text-sm font-medium transition-colors ${
+                    active
+                      ? 'border-brand-primary bg-brand-primary text-white'
+                      : 'border-border bg-white text-gray-600 hover:border-gray-300 hover:text-brand-primary'
+                  }`}
+                >
+                  {item.label}
+                  <span className="ml-2 text-xs opacity-70">{item.count}</span>
+                </button>
+              );
+            })}
+          </div>
+            <button type="button" onClick={loadData} className={secondaryButton}>
+              Actualizar
+            </button>
+          </div>
+
+          {visibleReservations.length === 0 ? (
+            <p className="py-12 text-center text-sm text-gray-500">
+              {reservations.length === 0
+                ? 'No hay reservas registradas para este restaurante.'
+                : 'No hay reservas en esta categoría.'}
+            </p>
+          ) : (
+            <div className="overflow-x-auto rounded-2xl border border-border bg-card">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border text-sm text-gray-500">
+                    <th scope="col" className="px-6 py-4 font-medium">Hora</th>
+                    <th scope="col" className="px-6 py-4 font-medium">Comensal</th>
+                    <th scope="col" className="px-6 py-4 font-medium">Personas</th>
+                    <th scope="col" className="px-6 py-4 font-medium">Mesa</th>
+                    <th scope="col" className="px-6 py-4 font-medium">Estado</th>
+                    <th scope="col" className="px-6 py-4 text-right font-medium">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {visibleReservations.map((r) => {
+                    const fechaObj = new Date(r.inicio);
+                    const horaStr = fechaObj.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+                    const fechaStr = fechaObj.toLocaleDateString('es-MX');
+                    const mesasStr = r.mesas.map((m) => m.mesa?.etiqueta).filter(Boolean).join(', ') || 'Auto';
+                    const nombreCliente = r.cliente?.nombre ?? r.nombreInvitado ?? 'Sin nombre';
+                    const state = reservationStates[r.estado];
+
+                    return (
+                      <tr key={r.id}>
+                        <td className="px-6 py-4">
+                          <div className="font-medium">{horaStr}</div>
+                          <div className="text-xs text-gray-500">{fechaStr}</div>
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="font-medium">{nombreCliente}</div>
+                          {r.cliente?.email && <div className="text-xs text-gray-500">{r.cliente.email}</div>}
+                        </td>
+                        <td className="px-6 py-4 text-gray-600">{r.personas}</td>
+                        <td className="px-6 py-4 font-medium">{mesasStr}</td>
+                        <td className="px-6 py-4">
+                          {state && (
+                            <span className="flex items-center gap-2 whitespace-nowrap">
+                              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${state.dot}`} />
+                              {state.label}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="flex items-center justify-end gap-2">
+                            {r.estado === 'UPCOMING' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCheckIn(r.id)}
+                                  className={smallPrimary}
+                                  title="Registrar llegada del cliente"
+                                >
+                                  Check-in
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleNoShow(r.id)}
+                                  className={smallSecondary}
+                                  title="Marcar inasistencia (tolerancia 15 min)"
+                                >
+                                  No asistió
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setReservationToCancel(r);
+                                    setCancelReason('');
+                                  }}
+                                  className={smallGhost}
+                                  title="Cancelar por el restaurante"
+                                >
+                                  Cancelar
+                                </button>
+                              </>
+                            )}
+                            {r.estado === 'CHECKED_IN' && (
+                              <button
+                                type="button"
+                                onClick={() => handleComplete(r.id)}
+                                className={smallPrimary}
+                                title="Finalizar servicio y liberar mesa"
+                              >
+                                Completar y liberar
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
+          )}
+        </section>
+        ) : (
+        <div className="grid gap-10 xl:grid-cols-[minmax(0,1fr)_320px]">
+          <section aria-label="Plano de mesas" className="min-w-0">
+            <FloorTabs
+              floors={restaurant.layout.floors}
+              activeId={floor.id}
+              onSelect={(id) => {
+                setFloorId(id);
+                setSelected(null);
+              }}
+            />
+            <FloorPlan floor={floor} selectedId={selected?.id} onSelect={setSelected} />
           </section>
 
-          <aside className="rounded-[1.5rem] border border-border bg-white p-5 shadow-sm">
-            <h2 className="font-serif text-xl">Estado de mesa</h2>
+          <aside aria-label="Estado de mesa" className="xl:pt-1">
+            <h2 className="font-serif text-xl font-medium">Estado de mesa</h2>
             {selected ? (
-              <div className="mt-5">
-                <div className={`rounded-2xl border p-4 ${statusStyle[selected.status]}`}>
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] opacity-60">Mesa</p>
-                  <div className="mt-1 flex items-end justify-between">
-                    <span className="font-serif text-3xl">{selected.label}</span>
-                    <span className="text-sm">{selected.capacity} personas</span>
-                  </div>
-                  <p className="mt-2 text-sm font-medium">{statusLabel[selected.status]}</p>
-                </div>
-                <p className="mt-5 text-xs font-semibold uppercase tracking-[0.16em] text-gray-400">
-                  Cambiar estado
+              <div className="mt-6">
+                <p className="text-sm text-gray-500">Mesa seleccionada</p>
+                <p className="mt-1 font-serif text-5xl font-medium leading-none">{selected.label}</p>
+                <p className="mt-3 text-sm text-gray-500">{selected.capacity} personas</p>
+
+                <p className="mb-3 mt-8 text-sm font-medium text-gray-600">Cambiar estado</p>
+                <TableStatusPicker current={selected.status} onChange={changeStatus} />
+                <p className="mt-5 text-sm leading-relaxed text-gray-500">
+                  El cambio se aplica de inmediato.
                 </p>
-                <div className="mt-2 grid gap-2">
-                  {statuses.map((status) => (
-                    <button
-                      key={status}
-                      onClick={() => changeStatus(status)}
-                      className={`rounded-xl border px-3 py-2.5 text-left text-sm font-medium transition-colors ${
-                        selected.status === status
-                          ? 'border-brand-primary bg-brand-primary text-white'
-                          : 'border-border text-gray-600 hover:bg-brand-secondary'
-                      }`}
-                    >
-                      {statusLabel[status]}
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-6 rounded-xl bg-brand-secondary p-3 text-xs leading-relaxed text-gray-500">
-                  <CircleAlert className="mr-1 inline h-3.5 w-3.5" />
-                  Esta consola no permite mover, crear ni eliminar elementos del plano.
-                </div>
               </div>
             ) : (
-              <div className="flex min-h-72 flex-col items-center justify-center text-center text-gray-500">
-                <DoorOpen className="h-9 w-9 text-gray-300" />
-                <p className="mt-3 text-sm">Selecciona una mesa en el plano.</p>
-              </div>
+              <p className="mt-6 text-sm leading-relaxed text-gray-500">
+                Elige una mesa en el plano para cambiar su estado operativo.
+              </p>
             )}
           </aside>
         </div>
-      </main>
-    </div>
-  );
-}
 
-function Metric({
-  icon,
-  label,
-  value,
-  tone,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: number;
-  tone: string;
-}) {
-  return (
-    <div className="rounded-[1.25rem] border border-border bg-white p-4 shadow-sm">
-      <div className={`mb-3 ${tone}`}>{icon}</div>
-      <p className="text-sm text-gray-500">{label}</p>
-      <p className="mt-1 font-serif text-3xl">{value}</p>
+        )}
+      </main>
+
+      {showWalkInModal && (
+        <Dialog
+          title="Reserva presencial"
+          description="Registra a un comensal que llega sin reserva."
+          onClose={() => setShowWalkInModal(false)}
+        >
+          <form onSubmit={handleCreateWalkIn} className="space-y-5">
+            <label className="block">
+              <span className="mb-2 block text-sm font-medium text-gray-600">Nombre del comensal o grupo</span>
+              <input
+                required
+                value={walkInName}
+                onChange={(e) => setWalkInName(e.target.value)}
+                placeholder="Ej. Familia Gómez"
+                className={fieldClass}
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-4">
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-gray-600">Personas</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={walkInGuests}
+                  onChange={(e) => setWalkInGuests(Number(e.target.value))}
+                  className={fieldClass}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-gray-600">Duración (min)</span>
+                <input
+                  type="number"
+                  min={30}
+                  max={240}
+                  step={15}
+                  value={walkInDuration}
+                  onChange={(e) => setWalkInDuration(Number(e.target.value))}
+                  className={fieldClass}
+                />
+              </label>
+            </div>
+            <label className="block">
+              <span className="mb-2 block text-sm font-medium text-gray-600">Mesa asignada</span>
+              <select
+                required
+                value={walkInTableId}
+                onChange={(e) => setWalkInTableId(e.target.value)}
+                className={fieldClass}
+              >
+                <option value="" disabled>Selecciona una mesa</option>
+                {allFloorTables.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    Mesa {t.label} · {t.capacity} personas · {statusLabel[t.status]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="flex justify-end gap-3 pt-2">
+              <button type="button" onClick={() => setShowWalkInModal(false)} className={secondaryButton}>
+                Cancelar
+              </button>
+              <button type="submit" className={primaryButton}>
+                Crear reserva
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+
+      {reservationToCancel && (
+        <Dialog
+          title="Cancelar reserva"
+          description="Como personal del restaurante, el motivo de cancelación es obligatorio."
+          onClose={() => setReservationToCancel(null)}
+        >
+          <label className="block">
+            <span className="mb-2 block text-sm font-medium text-gray-600">Motivo de cancelación</span>
+            <textarea
+              required
+              rows={3}
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="Ej. Mesa dañada, el cliente canceló por llamada…"
+              className="w-full resize-none rounded-xl border border-border bg-white p-4 text-sm outline-none transition-colors focus:border-brand-primary"
+            />
+          </label>
+          <div className="mt-6 flex justify-end gap-3">
+            <button type="button" onClick={() => setReservationToCancel(null)} className={secondaryButton}>
+              Volver
+            </button>
+            <button
+              type="button"
+              onClick={handleCancelStaff}
+              disabled={cancelReason.trim().length < 3}
+              className="inline-flex h-11 items-center justify-center rounded-full bg-red-700 px-6 text-sm font-medium text-white transition-colors hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Confirmar cancelación
+            </button>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }
