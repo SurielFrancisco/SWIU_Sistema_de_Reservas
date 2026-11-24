@@ -1,6 +1,6 @@
 import type { ReservationMethod } from '@/features/restaurants/types';
 
-export type ReservationStatus = 'upcoming' | 'completed' | 'cancelled';
+export type ReservationStatus = 'upcoming' | 'checked_in' | 'completed' | 'cancelled' | 'no_show' | 'pending_payment';
 export type PaymentStatus = 'paid' | 'not-paid';
 
 export interface ReservationDetails {

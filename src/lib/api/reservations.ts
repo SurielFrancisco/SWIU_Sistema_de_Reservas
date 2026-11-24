@@ -2,13 +2,14 @@ import type { ReservationDetails } from '@/features/reservations/types';
 import type { ReservationMethod } from '@/features/restaurants/types';
 import { apiFetch } from './client';
 
-const methodMap: Record<ReservationMethod, 'AUTO_FREE' | 'ZONE_FREE' | 'TABLE_FREE'> = {
+const methodMap: Record<ReservationMethod, 'AUTO_FREE' | 'ZONE_FREE' | 'TABLE_FREE' | 'AUTO_FIXED' | 'PER_PERSON' | 'TABLE_FIXED' | 'TABLE_PER_PERSON'> = {
   'automatic-free': 'AUTO_FREE',
   'zone-free': 'ZONE_FREE',
   'table-free': 'TABLE_FREE',
-  'automatic-fixed-fee': 'AUTO_FREE',
-  'table-fixed-fee': 'TABLE_FREE',
-  'per-person-fee': 'AUTO_FREE',
+  'automatic-fixed-fee': 'AUTO_FIXED',
+  'table-fixed-fee': 'TABLE_FIXED',
+  'table-per-person-fee': 'TABLE_PER_PERSON',
+  'per-person-fee': 'PER_PERSON',
   'zone-table-fee': 'ZONE_FREE',
   'table-deposit': 'TABLE_FREE',
   'refundable-guarantee': 'TABLE_FREE',
@@ -22,6 +23,8 @@ interface ApiReservation {
   duracionMin: number;
   personas: number;
   estado: string;
+  nombreInvitado?: string | null;
+  cliente?: { id: string; nombre: string; email: string } | null;
   condiciones?: { modalidad?: string };
   mesas: Array<{ mesaId: string; mesa?: { etiqueta: string } }>;
 }
@@ -36,6 +39,15 @@ const formatDate = (value: string) => {
   };
 };
 
+const statusMap: Record<string, ReservationDetails['status']> = {
+  UPCOMING: 'upcoming',
+  CHECKED_IN: 'checked_in',
+  COMPLETED: 'completed',
+  CANCELLED: 'cancelled',
+  NO_SHOW: 'no_show',
+  PENDING_PAYMENT: 'pending_payment',
+};
+
 export function mapReservation(api: ApiReservation): ReservationDetails {
   const formatted = formatDate(api.inicio);
   const backendMethod = api.condiciones?.modalidad;
@@ -47,13 +59,13 @@ export function mapReservation(api: ApiReservation): ReservationDetails {
     restaurantId: api.restauranteId,
     floorId: '',
     tableId: api.mesas[0]?.mesaId ?? '',
-    tableLabel: api.mesas[0]?.mesa?.etiqueta ?? 'Asignada automáticamente',
+    tableLabel: api.mesas.map((m) => m.mesa?.etiqueta).filter(Boolean).join(', ') || 'Asignada automáticamente',
     date: formatted.date,
     time: formatted.time,
     durationMinutes: api.duracionMin,
     guests: api.personas,
-    customerName: '',
-    status: api.estado === 'CANCELLED' ? 'cancelled' : api.estado === 'COMPLETED' ? 'completed' : 'upcoming',
+    customerName: api.cliente?.nombre ?? api.nombreInvitado ?? '',
+    status: statusMap[api.estado] ?? 'upcoming',
     reservationMethod,
   };
 }
@@ -77,6 +89,7 @@ export const getAvailability = (
   token: string,
   restaurantId: string,
   params: { date: string; time: string; duration: number; guests: number },
+  signal?: AbortSignal,
 ) => {
   const query = new URLSearchParams({
     date: params.date,
@@ -86,7 +99,7 @@ export const getAvailability = (
   });
   return apiFetch<{ disponible: boolean; motivo: string | null; mesas: Array<{ id: string; areaId: string }> }>(
     `/restaurants/${restaurantId}/availability?${query.toString()}`,
-    { token },
+    { token, signal },
   );
 };
 
@@ -95,6 +108,31 @@ export const cancelReservation = (token: string, id: string) =>
     method: 'POST',
     token,
     body: JSON.stringify({}),
+  });
+
+export const getReservation = (token: string, id: string) =>
+  apiFetch<{ reserva: ApiReservation }>(`/reservations/${id}`, { token });
+
+export const createWalkInReservation = (
+  token: string,
+  restaurantId: string,
+  input: { nombre: string; personas: number; mesaIds: string[]; duracion?: number },
+) => apiFetch<{ reserva: ApiReservation }>(`/restaurants/${restaurantId}/reservations`, {
+  method: 'POST', token, body: JSON.stringify(input),
+});
+
+export const checkInReservation = (token: string, id: string) =>
+  apiFetch<{ reserva: ApiReservation; llegadaTardia: boolean }>(`/reservations/${id}/check-in`, { method: 'POST', token });
+
+export const completeReservation = (token: string, id: string) =>
+  apiFetch<{ reserva: ApiReservation; reputacion: unknown }>(`/reservations/${id}/complete`, { method: 'POST', token });
+
+export const markReservationNoShow = (token: string, id: string) =>
+  apiFetch<{ reserva: ApiReservation; reputacion: unknown }>(`/reservations/${id}/noshow`, { method: 'POST', token });
+
+export const cancelReservationAsStaff = (token: string, id: string, motivo: string) =>
+  apiFetch<{ reserva: ApiReservation }>(`/reservations/${id}/cancel`, {
+    method: 'POST', token, body: JSON.stringify({ motivo }),
   });
 
 export const createReservation = (

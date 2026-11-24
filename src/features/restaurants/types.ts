@@ -41,6 +41,7 @@ export type ReservationMethod =
   | 'automatic-fixed-fee'
   | 'table-fixed-fee'
   | 'per-person-fee'
+  | 'table-per-person-fee'
   | 'zone-table-fee'
   | 'table-deposit'
   | 'refundable-guarantee'

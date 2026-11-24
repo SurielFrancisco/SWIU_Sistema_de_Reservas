@@ -23,3 +23,19 @@ export const register = (nombre: string, email: string, password: string) =>
     method: 'POST',
     body: JSON.stringify({ nombre, email, password }),
   });
+
+export const registerAdmin = (nombre: string, email: string, password: string) =>
+  apiFetch<AuthResponse>('/auth/register-admin', {
+    method: 'POST',
+    body: JSON.stringify({ nombre, email, password }),
+  });
+
+export const getCurrentUser = (token: string) =>
+  apiFetch<{ user: ApiUser }>('/auth/me', { token });
+
+export const updateCurrentUser = (token: string, input: { nombre?: string; email?: string; password?: string; passwordActual?: string }) =>
+  apiFetch<{ user: ApiUser }>('/auth/me', {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(input),
+  });

@@ -20,9 +20,8 @@ const overlaps = (start: number, duration: number, otherStart: number, otherDura
 export const isTableReserved = (reservations: ReservationDetails[], slot: ReservationSlot) =>
   reservations.some(
     (reservation) =>
-      reservation.status === 'upcoming' &&
+      (reservation.status === 'upcoming' || reservation.status === 'checked_in') &&
       reservation.restaurantId === slot.restaurantId &&
-      reservation.floorId === slot.floorId &&
       reservation.tableId === slot.tableId &&
       reservation.date === slot.date &&
       overlaps(

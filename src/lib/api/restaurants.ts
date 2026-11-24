@@ -1,6 +1,7 @@
 import type {
   FloorLayout,
   Restaurant,
+  RestaurantArea,
   RestaurantLayout,
   TableInfo,
   TableStatus,
@@ -15,14 +16,26 @@ interface ApiTable {
   forma: string;
   estado: 'AVAILABLE' | 'RESERVED' | 'OCCUPIED' | 'OUT_OF_SERVICE';
   areaId: string;
+  posX?: number;
+  posY?: number;
   area?: { nombre: string; piso?: { nombre: string } };
+}
+
+interface ApiAreaLayout {
+  id: string;
+  nombre: string;
+  posX?: number;
+  posY?: number;
+  ancho?: number;
+  alto?: number;
+  mesas: ApiTable[];
 }
 
 interface ApiFloor {
   id: string;
   nombre: string;
   orden: number;
-  areas: Array<{ id: string; nombre: string; mesas: ApiTable[] }>;
+  areas: ApiAreaLayout[];
 }
 
 export interface ApiRestaurant {
@@ -32,6 +45,8 @@ export interface ApiRestaurant {
   ubicacion: string;
   activo: boolean;
   zonaHoraria: string;
+  limiteMesas?: number;
+  imagenUrl?: string | null;
   horarios?: Array<{ diaSemana: number; aperturaMin: number; cierreMin: number }>;
   pisos?: ApiFloor[];
 }
@@ -50,7 +65,15 @@ const shapeMap: Record<string, TableInfo['shape']> = {
   grupal: 'large-group',
 };
 
-export function mapRestaurant(api: ApiRestaurant, image = ''): Restaurant {
+/** Cloudinary: entrega la imagen recortada y optimizada (formato y calidad automáticos). */
+export function optimizeImageUrl(url: string | null | undefined, width = 1200): string {
+  if (!url) return '';
+  return url.includes('res.cloudinary.com') && url.includes('/upload/')
+    ? url.replace('/upload/', `/upload/f_auto,q_auto,w_${width}/`)
+    : url;
+}
+
+export function mapRestaurant(api: ApiRestaurant, image = optimizeImageUrl(api.imagenUrl)): Restaurant {
   return {
     id: api.id,
     name: api.nombre,
@@ -72,7 +95,7 @@ const defaultSchedule = (): RestaurantSchedule => ({
   sunday: { enabled: false, open: '00:00', close: '00:00' },
 });
 
-export function mapManagedRestaurant(api: ApiRestaurant, ownerEmail: string, image = ''): ManagedRestaurant {
+export function mapSchedule(api: ApiRestaurant): RestaurantSchedule {
   const schedule = defaultSchedule();
   for (const hour of api.horarios ?? []) {
     const day = weekdays[hour.diaSemana];
@@ -82,11 +105,16 @@ export function mapManagedRestaurant(api: ApiRestaurant, ownerEmail: string, ima
       close: `${String(Math.floor(hour.cierreMin / 60)).padStart(2, '0')}:${String(hour.cierreMin % 60).padStart(2, '0')}`,
     };
   }
+  return schedule;
+}
+
+export function mapManagedRestaurant(api: ApiRestaurant, ownerEmail: string, image = optimizeImageUrl(api.imagenUrl)): ManagedRestaurant {
+  const schedule = mapSchedule(api);
   return {
     ...mapRestaurant(api, image),
     ownerEmail,
     status: api.activo ? 'published' : 'draft',
-    tableCount: api.pisos?.reduce((total, floor) => total + floor.areas.reduce((count, area) => count + area.mesas.length, 0), 0),
+    tableCount: api.limiteMesas ?? api.pisos?.reduce((total, floor) => total + floor.areas.reduce((count, area) => count + area.mesas.length, 0), 0),
     layout: mapLayout(api),
     schedule,
   };
@@ -101,12 +129,22 @@ export function mapLayout(api: ApiRestaurant): RestaurantLayout {
         capacity: table.capacidad,
         status: statusMap[table.estado],
         shape: shapeMap[table.forma.toLowerCase()] ?? 'square-4',
-        position: { x: 16 + (index % 4) * 20, y: 22 + Math.floor(index / 4) * 22 },
+        position: {
+          x: table.posX ?? 16 + (index % 4) * 20,
+          y: table.posY ?? 22 + Math.floor(index / 4) * 22,
+        },
         area: area.nombre,
         areaId: area.id,
       })),
     );
-    return { id: floor.id, name: floor.nombre, tables };
+    const areas: RestaurantArea[] = floor.areas.map((area, index) => ({
+      id: area.id,
+      name: area.nombre,
+      position: { x: area.posX ?? 8 + (index % 3) * 30, y: area.posY ?? 10 },
+      size: { width: area.ancho ?? 28, height: area.alto ?? 26 },
+      color: index % 2 === 0 ? '#f5f5f4' : '#e7e5e4',
+    }));
+    return { id: floor.id, name: floor.nombre, tables, areas };
   });
 
   return { id: api.id, floors };
@@ -124,6 +162,21 @@ export const getRestaurant = (id: string, token: string) =>
 export const getPublicRestaurant = (id: string) =>
   apiFetch<{ restaurante: ApiRestaurant }>(`/restaurants/${id}/public`);
 
+export const createRestaurant = (
+  token: string,
+  input: { nombre: string; tipoCocina: string; ubicacion: string; rfc: string; limiteMesas: number; zonaHoraria?: string },
+) => apiFetch<{ restaurante: ApiRestaurant }>('/restaurants', {
+  method: 'POST', token, body: JSON.stringify(input),
+});
+
+export const updateRestaurant = (
+  token: string,
+  restaurantId: string,
+  input: Partial<Pick<ApiRestaurant, 'nombre' | 'tipoCocina' | 'ubicacion' | 'activo'> & { limiteMesas: number }>,
+) => apiFetch<{ restaurante: ApiRestaurant }>(`/restaurants/${restaurantId}`, {
+  method: 'PATCH', token, body: JSON.stringify(input),
+});
+
 export const updateTableStatus = (
   token: string,
   tableId: string,
@@ -137,7 +190,18 @@ export const updateTableStatus = (
   });
 
 export const getReservationMethods = (id: string, token: string) =>
-  apiFetch<{ modalidades: Array<{ codigo: string; activa: boolean }> }>(
+  apiFetch<{ modalidades: Array<{ codigo: string; activa: boolean; importe?: number | null }> }>(
     `/restaurants/${id}/reservation-methods`,
     { token },
   );
+
+export const uploadRestaurantImage = (id: string, file: Blob, token: string) =>
+  apiFetch<{ restaurante: { id: string; imagenUrl: string } }>(`/restaurants/${id}/image`, {
+    method: 'PUT',
+    body: file,
+    headers: { 'Content-Type': file.type },
+    token,
+  });
+
+export const deleteRestaurantImage = (id: string, token: string) =>
+  apiFetch<null>(`/restaurants/${id}/image`, { method: 'DELETE', token });
