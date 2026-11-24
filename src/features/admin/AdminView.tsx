@@ -1,113 +1,2103 @@
-import { type FormEvent, useMemo, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Building2, CalendarClock, ChevronLeft, CirclePlus, DoorOpen, GripVertical, LayoutPanelTop, MapPinned, Plus, Save, Send, Store, TableProperties, Trash2, Utensils, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Building2,
+  Check,
+  ImagePlus,
+  ChevronDown,
+  Ellipsis,
+  CirclePlus,
+  DoorOpen,
+  Plus,
+  Send,
+  Trash2,
+  Utensils,
+  X,
+} from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '@/app/hooks';
 import { createId } from '@/lib/ids';
-import { addArea, addFloor, addTable, createEmployee, createRestaurant, moveTable, removeArea, removeEmployee, removeFloor, removeRestaurant, removeTable, setRestaurantStatus, setReservationMethods, updateArea, updateRestaurantCapacity, updateRestaurantDay, type RestaurantEmployee } from './store/adminSlice';
-import type { FloorLayout, ManagedRestaurant, ReservationMethod, RestaurantArea, RestaurantSchedule, TableInfo, TableShape, Weekday } from '@/features/restaurants/types';
+import {
+  addArea,
+  addFloor,
+  addTable,
+  createRestaurant as createRestaurantLocal,
+  moveTable,
+  removeArea,
+  removeFloor,
+  removeRestaurant,
+  removeTable,
+  setRestaurantStatus,
+  updateArea,
+  updateRestaurantDay,
+} from './store/adminSlice';
+import type {
+  FloorLayout,
+  ManagedRestaurant,
+  ReservationMethod,
+  RestaurantArea,
+  RestaurantHours,
+  RestaurantSchedule,
+  TableInfo,
+  TableShape,
+  Weekday,
+} from '@/features/restaurants/types';
+import {
+  createRestaurant as createRestaurantApi,
+  getRestaurant,
+  deleteRestaurantImage,
+  getRestaurants,
+  mapManagedRestaurant,
+  uploadRestaurantImage,
+  updateRestaurant as updateRestaurantApi,
+} from '@/lib/api/restaurants';
+import {
+  createEmployee as createEmployeeApi,
+  getEmployees,
+  updateEmployee as updateEmployeeApi,
+  type ApiEmployee,
+} from '@/lib/api/employees';
+import {
+  createArea as createAreaApi,
+  createFloor as createFloorApi,
+  deleteArea as deleteAreaApi,
+  deleteFloor as deleteFloorApi,
+  replaceHours as replaceHoursApi,
+  updateArea as updateAreaApi,
+  type ApiHours,
+} from '@/lib/api/structure';
+import { createTable as createTableApi, deleteTable as deleteTableApi, updateTable as updateTableApi } from '@/lib/api/tables';
+import {
+  getRestaurantReservationMethods,
+  updateRestaurantReservationMethods as updateMethodsApi,
+} from '@/lib/api/reservationMethods';
+import { ApiError } from '@/lib/api/client';
+import BrandLogo from '@/components/BrandLogo';
+import Notices from '@/components/Notices';
+import UserMenu from '@/features/auth/components/UserMenu';
 
-const shapes: { value: TableShape; label: string; capacity: number }[] = [{ value: 'square-2', label: 'Cuadrada', capacity: 2 }, { value: 'round-4', label: 'Redonda', capacity: 4 }, { value: 'rect-6', label: 'Rectangular', capacity: 6 }, { value: 'large-group', label: 'Grupal', capacity: 8 }];
-const tableStyles: Record<TableShape, string> = { 'square-2': 'h-12 w-12 rounded-lg', 'square-4': 'h-14 w-14 rounded-lg', 'round-4': 'h-14 w-14 rounded-full', 'rect-6': 'h-12 w-20 rounded-lg', 'rect-8': 'h-12 w-24 rounded-lg', 'large-group': 'h-16 w-24 rounded-xl' };
-const weekdays: { value: Weekday; label: string }[] = [
-  { value: 'monday', label: 'Lunes' }, { value: 'tuesday', label: 'Martes' }, { value: 'wednesday', label: 'Miércoles' },
-  { value: 'thursday', label: 'Jueves' }, { value: 'friday', label: 'Viernes' }, { value: 'saturday', label: 'Sábado' }, { value: 'sunday', label: 'Domingo' },
+const shapes: { value: TableShape; label: string; capacity: number }[] = [
+  { value: 'square-2', label: 'Cuadrada', capacity: 2 },
+  { value: 'round-4', label: 'Redonda', capacity: 4 },
+  { value: 'rect-6', label: 'Rectangular', capacity: 6 },
+  { value: 'large-group', label: 'Grupal', capacity: 8 },
 ];
-const reservationMethods: { value: ReservationMethod; label: string; description: string; paid?: boolean }[] = [
-  { value: 'automatic-free', label: 'Asignación automática de mesa', description: 'El sistema asigna la mesa disponible.', },
-  { value: 'zone-free', label: 'Elección de zona', description: 'El cliente elige terraza, interior u otra zona.' },
-  { value: 'table-free', label: 'Elección gratuita de mesa', description: 'El cliente selecciona una mesa del plano.' },
-  { value: 'automatic-fixed-fee', label: 'Asignación automática con tarifa fija', description: 'Asignación automática con un cargo fijo.', paid: true },
-  { value: 'table-fixed-fee', label: 'Selección de mesa con tarifa fija', description: 'Mesa específica con un cargo fijo.', paid: true },
-  { value: 'per-person-fee', label: 'Tarifa por persona', description: 'El importe depende del número de comensales.', paid: true },
-  { value: 'zone-table-fee', label: 'Tarifa por zona o mesa', description: 'El costo depende del espacio elegido.', paid: true },
-  { value: 'table-deposit', label: 'Selección de mesa con depósito anticipado', description: 'Requiere un pago previo para confirmar.', paid: true },
-  { value: 'refundable-guarantee', label: 'Reservación con garantía reembolsable', description: 'Garantía que se devuelve según las condiciones.', paid: true },
-  { value: 'members-only', label: 'Selección exclusiva para miembros', description: 'Restringida a usuarios con membresía.', paid: true },
+
+const tableStyles: Record<TableShape, string> = {
+  'square-2': 'h-12 w-12 rounded-lg',
+  'square-4': 'h-14 w-14 rounded-lg',
+  'round-4': 'h-14 w-14 rounded-full',
+  'rect-6': 'h-12 w-20 rounded-lg',
+  'rect-8': 'h-12 w-24 rounded-lg',
+  'large-group': 'h-16 w-24 rounded-xl',
+};
+
+const weekdays: { value: Weekday; label: string; dayIndex: number }[] = [
+  { value: 'sunday', label: 'Domingo', dayIndex: 0 },
+  { value: 'monday', label: 'Lunes', dayIndex: 1 },
+  { value: 'tuesday', label: 'Martes', dayIndex: 2 },
+  { value: 'wednesday', label: 'Miércoles', dayIndex: 3 },
+  { value: 'thursday', label: 'Jueves', dayIndex: 4 },
+  { value: 'friday', label: 'Viernes', dayIndex: 5 },
+  { value: 'saturday', label: 'Sábado', dayIndex: 6 },
+];
+
+const reservationMethodsList: {
+  value: ReservationMethod;
+  backendCode: string;
+  label: string;
+  description: string;
+  supported: boolean;
+}[] = [
+  {
+    value: 'automatic-free',
+    backendCode: 'AUTO_FREE',
+    label: 'Asignación automática de mesa',
+    description: 'El sistema asigna la mejor mesa disponible sin costo.',
+    supported: true,
+  },
+  {
+    value: 'zone-free',
+    backendCode: 'ZONE_FREE',
+    label: 'Elección de zona',
+    description: 'El comensal elige entre salón, terraza u otra zona.',
+    supported: true,
+  },
+  {
+    value: 'table-free',
+    backendCode: 'TABLE_FREE',
+    label: 'Elección de mesa en plano',
+    description: 'El comensal elige directamente su mesa desde el plano.',
+    supported: true,
+  },
+  {
+    value: 'automatic-fixed-fee',
+    backendCode: 'AUTO_FIXED',
+    label: 'Asignación automática con tarifa fija',
+    description: 'Reserva con asignación automática y pago fijo configurable por reservación.',
+    supported: true,
+  },
+  {
+    value: 'per-person-fee',
+    backendCode: 'PER_PERSON',
+    label: 'Reserva con tarifa por persona',
+    description: 'Cobro configurable por cada comensal; el sistema asigna la mesa.',
+    supported: true,
+  },
+  {
+    value: 'table-fixed-fee',
+    backendCode: 'TABLE_FIXED',
+    label: 'Elección de mesa con tarifa fija',
+    description: 'El comensal elige su mesa en el plano y paga una tarifa fija por reservación.',
+    supported: true,
+  },
+  {
+    value: 'table-per-person-fee',
+    backendCode: 'TABLE_PER_PERSON',
+    label: 'Elección de mesa con tarifa por persona',
+    description: 'El comensal elige su mesa en el plano y se cobra una tarifa por cada comensal.',
+    supported: true,
+  },
 ];
 
 function createDefaultSchedule(): RestaurantSchedule {
   return {
-    monday: { enabled: true, open: '12:00', close: '22:00' }, tuesday: { enabled: true, open: '12:00', close: '22:00' },
-    wednesday: { enabled: true, open: '12:00', close: '22:00' }, thursday: { enabled: true, open: '12:00', close: '22:00' },
-    friday: { enabled: true, open: '12:00', close: '23:00' }, saturday: { enabled: true, open: '12:00', close: '23:00' },
+    monday: { enabled: true, open: '12:00', close: '22:00' },
+    tuesday: { enabled: true, open: '12:00', close: '22:00' },
+    wednesday: { enabled: true, open: '12:00', close: '22:00' },
+    thursday: { enabled: true, open: '12:00', close: '22:00' },
+    friday: { enabled: true, open: '12:00', close: '23:00' },
+    saturday: { enabled: true, open: '12:00', close: '23:00' },
     sunday: { enabled: false, open: '12:00', close: '22:00' },
   };
 }
 
 export default function AdminView() {
-  const dispatch = useAppDispatch(); const auth = useAppSelector((state) => state.auth); const restaurants = useAppSelector((state) => state.admin.restaurants.filter((item) => item.ownerEmail === auth.email));
-  const employees = useAppSelector((state) => state.admin.employees);
-  const [selectedId, setSelectedId] = useState<string | null>(restaurants[0]?.id ?? null); const [creating, setCreating] = useState(restaurants.length === 0); const [pendingDeletion, setPendingDeletion] = useState<ManagedRestaurant | null>(null); const selected = restaurants.find((item) => item.id === selectedId);
-  const create = (data: Fields) => { const id = createId(); dispatch(createRestaurant({ id, ...data, ownerEmail: auth.email, status: 'draft', rating: 0, image: 'https://images.unsplash.com/photo-1515003197210-e0cd71810b5f?auto=format&fit=crop&w=1200&q=80', layout: { id, floors: [{ id: createId(), name: 'Salón principal', tables: [], areas: [] }] }, schedule: createDefaultSchedule(), reservationMethods: ['automatic-free', 'table-free'] })); setSelectedId(id); setCreating(false); };
-  const remove = () => { if (!pendingDeletion) return; const nextRestaurant = restaurants.find((item) => item.id !== pendingDeletion.id); dispatch(removeRestaurant(pendingDeletion.id)); setSelectedId(nextRestaurant?.id ?? null); setCreating(!nextRestaurant); setPendingDeletion(null); };
-  return <div className="min-h-screen bg-brand-secondary text-brand-primary"><header className="border-b border-border bg-white px-5 py-4 md:px-8"><div className="mx-auto flex max-w-[1600px] items-center justify-between"><div className="flex items-center gap-2 text-sm font-medium text-gray-500"><ChevronLeft className="h-4 w-4" /> Gestión de restaurantes</div><span className="rounded-full bg-brand-primary px-3 py-1 text-xs font-semibold text-white">Administrador</span></div></header><main className="mx-auto grid max-w-[1600px] gap-6 p-5 md:grid-cols-[280px_1fr] md:p-8"><aside className="rounded-2xl border border-border bg-white p-4 shadow-sm"><div className="mb-4 flex items-center justify-between"><h1 className="font-serif text-2xl">Mis restaurantes</h1><button onClick={() => setCreating(true)} aria-label="Agregar restaurante" className="rounded-lg p-2 hover:bg-gray-100"><Plus className="h-5 w-5" /></button></div><div className="space-y-2">{restaurants.map((restaurant) => <button key={restaurant.id} onClick={() => { setSelectedId(restaurant.id); setCreating(false); }} className={`w-full rounded-xl border p-3 text-left ${restaurant.id === selectedId ? 'border-brand-primary bg-brand-primary text-white' : 'border-gray-100 hover:bg-gray-50'}`}><span className="block truncate font-medium">{restaurant.name}</span><span className={`mt-1 block text-xs ${restaurant.id === selectedId ? 'text-white/70' : 'text-gray-400'}`}>{restaurant.status === 'published' ? 'Publicado' : 'Borrador'}</span></button>)}</div></aside><section>{creating ? <RestaurantForm onSubmit={create} /> : selected ? <Editor restaurant={selected} employees={employees.filter((employee) => employee.restaurantId === selected.id)} onRemove={setPendingDeletion} /> : <Empty onCreate={() => setCreating(true)} />}</section></main>{pendingDeletion && <DeleteRestaurantModal restaurant={pendingDeletion} onCancel={() => setPendingDeletion(null)} onConfirm={remove} />}</div>;
-}
-
-type Fields = { name: string; type: string; location: string; tableCount: number };
-function RestaurantForm({ onSubmit }: { onSubmit: (data: Fields) => void }) { const [name, setName] = useState(''); const [type, setType] = useState(''); const [location, setLocation] = useState(''); const [tableCount, setTableCount] = useState(10); return <form onSubmit={(event: FormEvent) => { event.preventDefault(); onSubmit({ name, type, location, tableCount }); }} className="max-w-2xl rounded-2xl border border-border bg-white p-6 shadow-sm md:p-8"><div className="mb-8 flex items-center gap-3"><span className="rounded-xl bg-brand-secondary p-3"><Building2 className="h-6 w-6" /></span><div><h2 className="font-serif text-3xl">Crea tu restaurante</h2><p className="mt-1 text-sm text-gray-500">Indica el tamaño del local y su capacidad antes de diseñar el plano.</p></div></div><div className="grid gap-5 sm:grid-cols-2"><Field label="Nombre del restaurante" value={name} setValue={setName} placeholder="Ej. Casa del Olivo" wide /><Field label="Tipo de cocina" value={type} setValue={setType} placeholder="Ej. Mexicana contemporánea" /><Field label="Ubicación" value={location} setValue={setLocation} placeholder="Ej. Centro Histórico" /><NumberField label="Número de mesas" value={tableCount} setValue={setTableCount} min={1} /></div><button disabled={!name || !type || !location || tableCount < 1} className="mt-8 inline-flex items-center gap-2 rounded-xl bg-brand-primary px-5 py-3 text-sm font-medium text-white disabled:opacity-40"><CirclePlus className="h-4 w-4" /> Crear y diseñar plano</button></form>; }
-function Field({ label, value, setValue, placeholder, wide = false }: { label: string; value: string; setValue: (value: string) => void; placeholder: string; wide?: boolean }) { return <label className={wide ? 'sm:col-span-2' : ''}><span className="mb-2 block text-sm font-medium text-gray-600">{label}</span><input required value={value} onChange={(event) => setValue(event.target.value)} placeholder={placeholder} className="w-full rounded-xl border border-gray-200 px-3 py-3 text-sm outline-none focus:border-gray-500 focus:ring-4 focus:ring-gray-100" /></label>; }
-function NumberField({ label, value, setValue, min }: { label: string; value: number; setValue: (value: number) => void; min: number }) { return <label><span className="mb-2 block text-sm font-medium text-gray-600">{label}</span><input required type="number" min={min} value={value} onChange={(event) => setValue(Number(event.target.value))} className="w-full rounded-xl border border-gray-200 px-3 py-3 text-sm outline-none focus:border-gray-500 focus:ring-4 focus:ring-gray-100" /></label>; }
-
-function DeleteRestaurantModal({ restaurant, onCancel, onConfirm }: { restaurant: ManagedRestaurant; onCancel: () => void; onConfirm: () => void }) {
-  return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-brand-primary/35 p-4" onMouseDown={(event) => event.target === event.currentTarget && onCancel()}><div role="dialog" aria-modal="true" aria-labelledby="delete-restaurant-title" className="w-full max-w-md rounded-2xl border border-border bg-white p-6 shadow-xl"><div className="flex items-start gap-4"><span className="rounded-xl bg-red-50 p-3 text-red-600"><AlertTriangle className="h-5 w-5" /></span><div><h2 id="delete-restaurant-title" className="font-serif text-2xl text-brand-primary">Eliminar restaurante</h2><p className="mt-2 text-sm leading-relaxed text-gray-500">¿Deseas eliminar <strong className="font-semibold text-gray-700">{restaurant.name}</strong>? Se borrarán su plano, horario y configuración. Esta acción no se puede deshacer.</p></div></div><div className="mt-6 flex justify-end gap-3"><button type="button" onClick={onCancel} className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50">Cancelar</button><button type="button" onClick={onConfirm} className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-red-700"><Trash2 className="h-4 w-4" /> Eliminar restaurante</button></div></div></div>;
-}
-
-function Editor({ restaurant, employees, onRemove }: { restaurant: ManagedRestaurant; employees: RestaurantEmployee[]; onRemove: (restaurant: ManagedRestaurant) => void }) {
-  const dispatch = useAppDispatch(); const [floorId, setFloorId] = useState(restaurant.layout.floors[0]?.id ?? ''); const [areaName, setAreaName] = useState(''); const [shape, setShape] = useState<TableShape>('round-4');
-  const [activeScreen, setActiveScreen] = useState<'tables' | 'capacity' | 'team' | 'schedule' | 'methods'>('tables');
-  const floor = restaurant.layout.floors.find((item) => item.id === floorId) || restaurant.layout.floors[0]; const selectedShape = useMemo(() => shapes.find((item) => item.value === shape)!, [shape]);
-  const newFloor = () => { const item: FloorLayout = { id: createId(), name: `Piso ${restaurant.layout.floors.length + 1}`, tables: [], areas: [] }; dispatch(addFloor({ restaurantId: restaurant.id, floor: item })); setFloorId(item.id); };
-  const newArea = () => { if (floor && areaName.trim()) { dispatch(addArea({ restaurantId: restaurant.id, floorId: floor.id, area: { id: createId(), name: areaName.trim(), position: { x: 8, y: 10 }, size: { width: 30, height: 26 }, color: '#f5f5f4' } })); setAreaName(''); } };
-  const configuredTableCount = restaurant.tableCount ?? restaurant.layout.floors.reduce((total, item) => total + item.tables.length, 0);
-  const placedTables = restaurant.layout.floors.reduce((total, item) => total + item.tables.length, 0);
-  const newTable = () => { if (floor && configuredTableCount > placedTables) dispatch(addTable({ restaurantId: restaurant.id, floorId: floor.id, table: { id: createId(), label: `M-${floor.tables.length + 1}`, capacity: selectedShape.capacity, status: 'available', shape, position: { x: 50, y: 50 } } })); };
-  const schedule = restaurant.schedule ?? createDefaultSchedule();
-  const methods = restaurant.reservationMethods ?? ['automatic-free', 'table-free'];
-  const screens = [{ value: 'tables' as const, label: 'Ordenar mesas' }, { value: 'capacity' as const, label: 'Capacidad' }, { value: 'team' as const, label: 'Equipo' }, { value: 'schedule' as const, label: 'Horario' }, { value: 'methods' as const, label: 'Tipos de reserva' }];
-  const settingsScreen = activeScreen === 'capacity' ? <CapacityEditor restaurant={restaurant} /> : activeScreen === 'team' ? <EmployeeManager restaurantId={restaurant.id} employees={employees} /> : activeScreen === 'schedule' ? <ScheduleEditor restaurantId={restaurant.id} schedule={schedule} /> : activeScreen === 'methods' ? <ReservationMethodsEditor restaurantId={restaurant.id} methods={methods} /> : null;
-  return <div className="space-y-5"><div className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-white p-5 shadow-sm sm:flex-row sm:items-center"><div><div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-gray-400"><Store className="h-3.5 w-3.5" /> Configuración</div><h2 className="font-serif text-3xl">{restaurant.name}</h2><p className="mt-1 text-sm text-gray-500">{activeScreen === 'tables' ? 'Ordena las mesas y áreas de tu restaurante.' : 'Administra la configuración del restaurante.'}</p></div><div className="flex flex-wrap items-center gap-2"><Link to={`/mesero/${restaurant.id}`} className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm font-medium text-amber-800 transition-colors hover:bg-amber-100"><Utensils className="h-4 w-4" /> Vista de mesero</Link><Link to={`/recepcion/${restaurant.id}`} className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-3 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"><DoorOpen className="h-4 w-4" /> Abrir recepción</Link><button onClick={() => dispatch(setRestaurantStatus({ restaurantId: restaurant.id, status: restaurant.status === 'published' ? 'draft' : 'published' }))} className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-medium ${restaurant.status === 'published' ? 'bg-emerald-50 text-emerald-700' : 'bg-brand-primary text-white'}`}>{restaurant.status === 'published' ? <><Save className="h-4 w-4" /> Publicado</> : <><Send className="h-4 w-4" /> Publicar en catálogo</>}</button><button onClick={() => onRemove(restaurant)} className="inline-flex items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700 hover:bg-red-100"><Trash2 className="h-4 w-4" /> Eliminar</button></div></div><nav aria-label="Secciones del restaurante" className="flex gap-2 overflow-x-auto rounded-2xl border border-border bg-white p-2 shadow-sm">{screens.map((screen) => <button key={screen.value} type="button" onClick={() => setActiveScreen(screen.value)} className={`whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-medium transition-colors ${activeScreen === screen.value ? 'bg-brand-primary text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{screen.label}</button>)}</nav>{activeScreen !== 'tables' ? <div className="mx-auto max-w-4xl">{settingsScreen}</div> : <div className="grid gap-5 xl:grid-cols-[250px_1fr_260px]"><section className="rounded-2xl border border-border bg-white p-4 shadow-sm"><h3 className="mb-3 flex items-center gap-2 font-medium"><LayoutPanelTop className="h-4 w-4" /> Pisos</h3><div className="space-y-1">{restaurant.layout.floors.map((item) => <div key={item.id} className={`flex items-center rounded-lg ${floor?.id === item.id ? 'bg-brand-primary text-white' : 'text-gray-600 hover:bg-gray-50'}`}><button onClick={() => setFloorId(item.id)} className="min-w-0 flex-1 px-3 py-2 text-left text-sm">{item.name}<span className="float-right opacity-60">{item.tables.length}</span></button><button disabled={restaurant.layout.floors.length === 1} onClick={() => { const next = restaurant.layout.floors.find((floor) => floor.id !== item.id); dispatch(removeFloor({ restaurantId: restaurant.id, floorId: item.id })); if (item.id === floorId) setFloorId(next?.id ?? ''); }} className="mr-1 rounded p-1.5 text-current hover:bg-black/10 disabled:cursor-not-allowed disabled:opacity-30" aria-label={`Eliminar ${item.name}`}><X className="h-3.5 w-3.5" /></button></div>)}</div><button onClick={newFloor} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-gray-300 py-2 text-sm text-gray-600 hover:border-gray-500"><Plus className="h-4 w-4" /> Agregar piso</button><div className="mt-6 border-t border-gray-100 pt-5"><h3 className="mb-3 flex items-center gap-2 font-medium"><MapPinned className="h-4 w-4" /> Áreas</h3><div className="mb-3 space-y-1">{floor?.areas?.map((area) => <div key={area.id} className="flex items-center rounded-lg bg-stone-50 text-sm text-gray-600"><span className="min-w-0 flex-1 truncate px-3 py-2">{area.name}</span><button onClick={() => dispatch(removeArea({ restaurantId: restaurant.id, floorId: floor.id, areaId: area.id }))} className="mr-1 rounded p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600" aria-label={`Eliminar área ${area.name}`}><X className="h-3.5 w-3.5" /></button></div>)}</div><div className="flex gap-2"><input value={areaName} onChange={(event) => setAreaName(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && newArea()} placeholder="Ej. Terraza" className="min-w-0 flex-1 rounded-lg border border-gray-200 px-2 py-2 text-sm outline-none" /><button onClick={newArea} className="rounded-lg bg-gray-100 px-2 hover:bg-gray-200" aria-label="Agregar área"><Plus className="h-4 w-4" /></button></div></div></section>{floor && <Canvas restaurantId={restaurant.id} floor={floor} />}<section className="rounded-2xl border border-border bg-white p-4 shadow-sm"><h3 className="mb-2 flex items-center gap-2 font-medium"><TableProperties className="h-4 w-4" /> Añadir mesa</h3><p className="mb-4 text-xs leading-relaxed text-gray-500">Elige un tipo; la nueva mesa aparecerá al centro y podrás arrastrarla.</p><div className="space-y-2">{shapes.map((item) => <button key={item.value} onClick={() => setShape(item.value)} className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-sm ${shape === item.value ? 'border-brand-primary bg-brand-primary text-white' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}><span>{item.label}</span><span className="text-xs opacity-70">{item.capacity} pers.</span></button>)}</div><button disabled={placedTables >= configuredTableCount} onClick={newTable} className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-brand-primary py-3 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-40"><Plus className="h-4 w-4" /> {placedTables >= configuredTableCount ? 'Límite de mesas alcanzado' : 'Añadir mesa'}</button><div className="mt-5 rounded-xl bg-stone-50 p-3 text-xs leading-relaxed text-gray-500"><GripVertical className="mb-1 h-4 w-4" /> Arrastra las mesas para organizar el plano. Las posiciones se guardan automáticamente.</div></section></div>}</div>;
-}
-
-function EmployeeManager({ restaurantId, employees }: { restaurantId: string; employees: RestaurantEmployee[] }) {
   const dispatch = useAppDispatch();
+  const auth = useAppSelector((state) => state.auth);
+  const [selectorOpen, setSelectorOpen] = useState(false);
+  const localRestaurants = useAppSelector((state) =>
+    state.admin.restaurants.filter((item) => item.ownerEmail === auth.email),
+  );
+
+  const [apiRestaurants, setApiRestaurants] = useState<ManagedRestaurant[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [pendingDeletion, setPendingDeletion] = useState<ManagedRestaurant | null>(null);
+  const [globalError, setGlobalError] = useState('');
+  const [feedback, setFeedback] = useState('');
+
+  const updateApiFloor = useCallback(
+    (restaurantId: string, floorId: string, update: (floor: FloorLayout) => FloorLayout) => {
+      setApiRestaurants((previous) =>
+        previous.map((restaurant) =>
+          restaurant.id === restaurantId
+            ? {
+                ...restaurant,
+                layout: {
+                  ...restaurant.layout,
+                  floors: restaurant.layout.floors.map((floor) => (floor.id === floorId ? update(floor) : floor)),
+                },
+              }
+            : restaurant,
+        ),
+      );
+    },
+    [],
+  );
+
+  const updateApiSchedule = useCallback((restaurantId: string, day: Weekday, changes: Partial<RestaurantHours>) => {
+    setApiRestaurants((previous) =>
+      previous.map((restaurant) =>
+        restaurant.id === restaurantId
+          ? {
+              ...restaurant,
+              schedule: {
+                ...createDefaultSchedule(),
+                ...restaurant.schedule,
+                [day]: { ...restaurant.schedule?.[day], ...changes },
+              },
+            }
+          : restaurant,
+      ),
+    );
+  }, []);
+
+  const restaurants = apiRestaurants.length > 0 ? apiRestaurants : localRestaurants;
+  const selected = restaurants.find((item) => item.id === selectedId) ?? restaurants[0] ?? null;
+
+  const loadRestaurants = useCallback(async () => {
+    if (!auth.token) return;
+    try {
+      const { restaurantes } = await getRestaurants(auth.token);
+      const mapped = await Promise.all(
+        restaurantes.map(async (r) => {
+          try {
+            const { restaurante } = await getRestaurant(r.id, auth.token);
+            return mapManagedRestaurant(restaurante, auth.email);
+          } catch {
+            return mapManagedRestaurant(r, auth.email);
+          }
+        }),
+      );
+      setApiRestaurants(mapped);
+      if (mapped.length > 0 && !selectedId) {
+        setSelectedId(mapped[0].id);
+      }
+    } catch {
+      // Fallback a restaurantes locales si no hay conexión
+    }
+  }, [auth.email, auth.token, selectedId]);
+
+  useEffect(() => {
+    loadRestaurants();
+  }, [loadRestaurants]);
+
+  const handleCreateRestaurant = async (data: RestaurantFormFields) => {
+    setGlobalError('');
+    setFeedback('');
+    try {
+      if (auth.token) {
+        const { restaurante } = await createRestaurantApi(auth.token, {
+          nombre: data.name.trim(),
+          tipoCocina: data.type.trim(),
+          ubicacion: data.location.trim(),
+          rfc: data.rfc.trim().toUpperCase(),
+          limiteMesas: data.tableCount,
+          zonaHoraria: 'America/Mexico_City',
+        });
+
+        // Crear automáticamente el primer piso en backend
+        try {
+          const { piso } = await createFloorApi(auth.token, restaurante.id, {
+            nombre: 'Salón principal',
+            orden: 0,
+          });
+          // Crear un área inicial dentro de ese piso
+          await createAreaApi(auth.token, restaurante.id, {
+            pisoId: piso.id,
+            nombre: 'Principal',
+          });
+        } catch {
+          // No bloqueante
+        }
+
+        const nuevo = mapManagedRestaurant(restaurante, auth.email);
+        setApiRestaurants((prev) => [...prev, nuevo]);
+        setSelectedId(nuevo.id);
+        setCreating(false);
+        setFeedback(`Restaurante "${nuevo.name}" creado con éxito.`);
+        await loadRestaurants();
+      } else {
+        const id = createId();
+        const nuevo: ManagedRestaurant = {
+          id,
+          name: data.name,
+          type: data.type,
+          location: data.location,
+          tableCount: data.tableCount,
+          ownerEmail: auth.email,
+          status: 'draft',
+          rating: 0,
+          image: '',
+          layout: {
+            id,
+            floors: [{ id: createId(), name: 'Salón principal', tables: [], areas: [] }],
+          },
+          schedule: createDefaultSchedule(),
+          reservationMethods: ['automatic-free', 'table-free'],
+        };
+        dispatch(createRestaurantLocal(nuevo));
+        setSelectedId(id);
+        setCreating(false);
+      }
+    } catch (err) {
+      setGlobalError(err instanceof ApiError ? err.message : 'No se pudo crear el restaurante.');
+    }
+  };
+
+  const remove = () => {
+    if (!pendingDeletion) return;
+    const nextRestaurant = restaurants.find((item) => item.id !== pendingDeletion.id);
+    dispatch(removeRestaurant(pendingDeletion.id));
+    setApiRestaurants((prev) => prev.filter((r) => r.id !== pendingDeletion.id));
+    setSelectedId(nextRestaurant?.id ?? null);
+    setCreating(!nextRestaurant);
+    setPendingDeletion(null);
+  };
+
+  return (
+    <div className="min-h-screen bg-brand-secondary text-brand-primary">
+      <header className="border-b border-border bg-white px-5 py-4 md:px-8">
+        <div className="mx-auto flex max-w-[1536px] flex-wrap items-center gap-x-4 gap-y-3">
+          <div className="contents">
+            <BrandLogo to="/admin" />
+            <span className="hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
+            <div className="relative order-last w-full sm:order-none sm:w-auto">
+              <button
+                type="button"
+                onClick={() => setSelectorOpen((open) => !open)}
+                aria-haspopup="listbox"
+                aria-expanded={selectorOpen}
+                className="flex h-10 w-full items-center justify-between gap-2 rounded-full border border-border bg-white pl-4 pr-3 text-sm font-medium sm:w-auto sm:max-w-65 text-brand-primary transition-colors hover:border-gray-300"
+              >
+                <span className="truncate">
+                  {creating ? 'Nuevo restaurante' : (selected?.name ?? 'Sin restaurantes')}
+                </span>
+                <ChevronDown className="h-4 w-4 shrink-0 text-gray-500" aria-hidden="true" />
+              </button>
+              {selectorOpen && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Cerrar selector"
+                    className="fixed inset-0 z-40 cursor-default"
+                    onClick={() => setSelectorOpen(false)}
+                  />
+                  <div
+                    role="listbox"
+                    className="absolute left-0 top-12 z-50 w-72 rounded-2xl border border-border bg-white p-2 shadow-xl"
+                  >
+                    {restaurants.map((restaurant) => {
+                      const active = restaurant.id === selected?.id && !creating;
+                      return (
+                        <button
+                          key={restaurant.id}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => {
+                            setSelectedId(restaurant.id);
+                            setCreating(false);
+                            setGlobalError('');
+                            setSelectorOpen(false);
+                          }}
+                          className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors hover:bg-brand-secondary"
+                        >
+                          <span className="min-w-0">
+                            <span className={`block truncate ${active ? 'font-semibold' : 'font-medium'} text-brand-primary`}>
+                              {restaurant.name}
+                            </span>
+                            <span className="mt-0.5 flex items-center gap-1.5 text-xs text-gray-500">
+                              <span
+                                aria-hidden="true"
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  restaurant.status === 'published' ? 'bg-emerald-600' : 'bg-gray-400'
+                                }`}
+                              />
+                              {restaurant.status === 'published' ? 'Publicado' : 'Borrador'}
+                            </span>
+                          </span>
+                          {active && <Check className="h-4 w-4 shrink-0 text-brand-primary" aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+                    {restaurants.length === 0 && (
+                      <p className="px-3 py-3 text-sm text-gray-500">Aún no tienes restaurantes creados.</p>
+                    )}
+                    <div className="mt-1 border-t border-border pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreating(true);
+                          setGlobalError('');
+                          setSelectorOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-brand-primary transition-colors hover:bg-brand-secondary"
+                      >
+                        <Plus className="h-4 w-4" /> Nuevo restaurante
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="ml-auto">
+            <UserMenu />
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-[1600px] space-y-6 p-5 md:p-8 md:pt-10">
+        <Notices
+          error={globalError}
+          success={feedback}
+          onDismiss={() => {
+            setGlobalError('');
+            setFeedback('');
+          }}
+        />
+
+        {/* Sección principal */}
+        <section>
+          {creating ? (
+            <RestaurantForm onSubmit={handleCreateRestaurant} onCancel={() => setCreating(false)} />
+          ) : selected ? (
+            <Editor
+              restaurant={selected}
+              token={auth.token}
+              onRemove={setPendingDeletion}
+              onReload={loadRestaurants}
+              onFloorChange={(floorId, update) => updateApiFloor(selected.id, floorId, update)}
+              onScheduleChange={(day, changes) => updateApiSchedule(selected.id, day, changes)}
+            />
+          ) : (
+            <Empty onCreate={() => setCreating(true)} />
+          )}
+        </section>
+      </main>
+
+      {pendingDeletion && (
+        <DeleteRestaurantModal
+          restaurant={pendingDeletion}
+          onCancel={() => setPendingDeletion(null)}
+          onConfirm={remove}
+        />
+      )}
+    </div>
+  );
+}
+
+type RestaurantFormFields = {
+  name: string;
+  type: string;
+  location: string;
+  rfc: string;
+  tableCount: number;
+};
+
+function RestaurantForm({
+  onSubmit,
+  onCancel,
+}: {
+  onSubmit: (data: RestaurantFormFields) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [type, setType] = useState('');
+  const [location, setLocation] = useState('');
+  const [rfc, setRfc] = useState('XAXX010101000');
+  const [tableCount] = useState(500);
+
+  return (
+    <form
+      onSubmit={(event: FormEvent) => {
+        event.preventDefault();
+        onSubmit({ name, type, location, rfc, tableCount });
+      }}
+      className="max-w-2xl rounded-2xl border border-border bg-white p-6 shadow-sm md:p-8"
+    >
+      <div className="mb-8 flex items-center gap-3">
+        <span className="rounded-xl bg-brand-secondary p-3">
+          <Building2 className="h-6 w-6 text-brand-primary" />
+        </span>
+        <div>
+          <h2 className="font-serif text-3xl">Crea tu restaurante</h2>
+          <p className="mt-1 text-sm text-gray-500">
+            Registra los datos operativos requeridos por la plataforma para comenzar.
+          </p>
+        </div>
+      </div>
+
+      <div className="grid gap-5 sm:grid-cols-2">
+        <Field label="Nombre del restaurante" value={name} setValue={setName} placeholder="Ej. Casa del Olivo" wide />
+        <Field label="Tipo de cocina" value={type} setValue={setType} placeholder="Ej. Mexicana contemporánea" />
+        <Field label="Ubicación" value={location} setValue={setLocation} placeholder="Ej. Av. Reforma 123, CDMX" />
+        <Field
+          label="RFC fiscal (12-13 caracteres)"
+          value={rfc}
+          setValue={setRfc}
+          placeholder="Ej. XAXX010101000"
+        />
+      </div>
+
+      <div className="mt-8 flex items-center justify-end gap-3">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="h-11 rounded-full border border-border bg-white px-6 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300"
+        >
+          Cancelar
+        </button>
+        <button
+          type="submit"
+          disabled={!name || !type || !location || !rfc || tableCount < 1}
+          className="inline-flex h-11 items-center gap-2 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <CirclePlus className="h-4 w-4" /> Registrar Restaurante
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Field({
+  label,
+  value,
+  setValue,
+  placeholder,
+  wide = false,
+}: {
+  label: string;
+  value: string;
+  setValue: (value: string) => void;
+  placeholder: string;
+  wide?: boolean;
+}) {
+  return (
+    <label className={wide ? 'sm:col-span-2' : ''}>
+      <span className="mb-2 block text-sm font-medium text-gray-600">{label}</span>
+      <input
+        required
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        placeholder={placeholder}
+        className="h-11 w-full rounded-xl border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary"
+      />
+    </label>
+  );
+}
+
+function DeleteRestaurantModal({
+  restaurant,
+  onCancel,
+  onConfirm,
+}: {
+  restaurant: ManagedRestaurant;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"
+      onMouseDown={(event) => event.target === event.currentTarget && onCancel()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="w-full max-w-md rounded-2xl border border-border bg-white p-6 shadow-xl"
+      >
+        <div className="flex items-start gap-4">
+          <span className="rounded-full bg-red-50 p-3 text-red-700">
+            <AlertTriangle className="h-5 w-5" />
+          </span>
+          <div>
+            <h2 className="font-serif text-2xl text-brand-primary">Eliminar restaurante</h2>
+            <p className="mt-2 text-sm leading-relaxed text-gray-500">
+              ¿Deseas eliminar <strong className="font-semibold text-gray-700">{restaurant.name}</strong>? Se
+              borrarán su plano, horario y configuración de la vista actual.
+            </p>
+          </div>
+        </div>
+        <div className="mt-6 flex justify-end gap-3">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="h-10 rounded-full border border-border bg-white px-5 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-red-700 px-5 text-sm font-medium text-white transition-colors hover:bg-red-800"
+          >
+            <Trash2 className="h-4 w-4" /> Eliminar
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Editor({
+  restaurant,
+  token,
+  onRemove,
+  onReload,
+  onFloorChange,
+  onScheduleChange,
+}: {
+  restaurant: ManagedRestaurant;
+  token: string;
+  onRemove: (restaurant: ManagedRestaurant) => void;
+  onReload: () => void;
+  onFloorChange: (floorId: string, update: (floor: FloorLayout) => FloorLayout) => void;
+  onScheduleChange: (day: Weekday, changes: Partial<RestaurantHours>) => void;
+}) {
+  const dispatch = useAppDispatch();
+  const [floorId, setFloorId] = useState(restaurant.layout.floors[0]?.id ?? '');
+  const [areaName, setAreaName] = useState('');
+  const [areaId, setAreaId] = useState(restaurant.layout.floors[0]?.areas?.[0]?.id ?? '');
+  const [shape, setShape] = useState<TableShape>('round-4');
+  const [activeScreen, setActiveScreen] = useState<'tables' | 'capacity' | 'team' | 'schedule' | 'methods' | 'profile'>('tables');
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [editorError, setEditorError] = useState('');
+  const [editorSuccess, setEditorSuccess] = useState('');
+  const [tableCapacity, setTableCapacity] = useState(restaurant.tableCount ?? 500);
+
+  const floor = restaurant.layout.floors.find((item) => item.id === floorId) || restaurant.layout.floors[0];
+  useEffect(() => {
+    setAreaId(floor?.areas?.[0]?.id ?? '');
+  }, [floorId, floor?.areas]);
+  const selectedShape = useMemo(() => shapes.find((item) => item.value === shape)!, [shape]);
+
+  const newFloor = async () => {
+    setEditorError('');
+    setEditorSuccess('');
+    const nombre = `Piso ${restaurant.layout.floors.length + 1}`;
+    try {
+      if (token) {
+        const { piso } = await createFloorApi(token, restaurant.id, {
+          nombre,
+          orden: restaurant.layout.floors.length,
+        });
+        // Crear área por defecto para poder añadir mesas
+        await createAreaApi(token, restaurant.id, { pisoId: piso.id, nombre: 'Principal' });
+        setEditorSuccess(`Piso "${nombre}" creado.`);
+        await onReload();
+      } else {
+        const item: FloorLayout = { id: createId(), name: nombre, tables: [], areas: [] };
+        dispatch(addFloor({ restaurantId: restaurant.id, floor: item }));
+        setFloorId(item.id);
+      }
+    } catch (err) {
+      setEditorError(err instanceof ApiError ? err.message : 'Error al crear piso.');
+    }
+  };
+
+  const removeSelectedFloor = async (floorToDeleteId: string) => {
+    setEditorError('');
+    try {
+      if (token) {
+        await deleteFloorApi(token, floorToDeleteId);
+        setEditorSuccess('Piso eliminado.');
+        await onReload();
+      } else {
+        dispatch(removeFloor({ restaurantId: restaurant.id, floorId: floorToDeleteId }));
+      }
+    } catch (err) {
+      setEditorError(err instanceof ApiError ? err.message : 'No se pudo eliminar el piso.');
+    }
+  };
+
+  const newArea = async () => {
+    if (!floor || !areaName.trim()) return;
+    setEditorError('');
+    try {
+      if (token) {
+        await createAreaApi(token, restaurant.id, {
+          pisoId: floor.id,
+          nombre: areaName.trim(),
+        });
+        setAreaName('');
+        setEditorSuccess('Área creada exitosamente.');
+        await onReload();
+      } else {
+        dispatch(
+          addArea({
+            restaurantId: restaurant.id,
+            floorId: floor.id,
+            area: {
+              id: createId(),
+              name: areaName.trim(),
+              position: { x: 8, y: 10 },
+              size: { width: 30, height: 26 },
+              color: '#f5f5f4',
+            },
+          }),
+        );
+        setAreaName('');
+      }
+    } catch (err) {
+      setEditorError(err instanceof ApiError ? err.message : 'Error al crear área.');
+    }
+  };
+
+  const removeSelectedArea = async (areaId: string) => {
+    setEditorError('');
+    try {
+      if (token) {
+        const areaToDelete = floor.areas?.find((area) => area.id === areaId);
+        const transfers = floor.tables.flatMap((table) => {
+          const destination = floor.areas?.find((area) =>
+            area.id !== areaId
+            && table.position.x >= area.position.x
+            && table.position.x <= area.position.x + area.size.width
+            && table.position.y >= area.position.y
+            && table.position.y <= area.position.y + area.size.height,
+          );
+          return destination ? [{ table, destination }] : [];
+        });
+
+        // La posición y el área se guardaban por separado en versiones anteriores.
+        // Reconciliamos las mesas que ya están visualmente dentro de otra área antes
+        // de pedir al servidor que elimine el área seleccionada.
+        for (const { table, destination } of transfers) {
+          await updateTableApi(token, table.id, { areaId: destination.id });
+          dispatch(
+            moveTable({
+              restaurantId: restaurant.id,
+              floorId: floor.id,
+              tableId: table.id,
+              position: table.position,
+              areaId: destination.id,
+              area: destination.name,
+            }),
+          );
+        }
+        if (transfers.length > 0) {
+          onFloorChange(floor.id, (currentFloor) => ({
+            ...currentFloor,
+            tables: currentFloor.tables.map((table) => {
+              const transfer = transfers.find((item) => item.table.id === table.id);
+              return transfer
+                ? { ...table, areaId: transfer.destination.id, area: transfer.destination.name }
+                : table;
+            }),
+          }));
+        }
+
+        const stillInArea = floor.tables.filter((table) =>
+          table.areaId === areaId && !transfers.some((item) => item.table.id === table.id),
+        );
+        if (areaToDelete && stillInArea.length > 0) {
+          setEditorError(
+            `No se puede eliminar "${areaToDelete.name}": coloca sus ${stillInArea.length} mesa(s) dentro de otra área primero.`,
+          );
+          return;
+        }
+
+        await deleteAreaApi(token, areaId);
+        setEditorSuccess('Área eliminada.');
+        await onReload();
+      } else {
+        dispatch(removeArea({ restaurantId: restaurant.id, floorId: floor.id, areaId }));
+      }
+    } catch (err) {
+      setEditorError(err instanceof ApiError ? err.message : 'No se pudo eliminar el área.');
+    }
+  };
+
+  const configuredTableCount = restaurant.tableCount ?? 12;
+  const placedTables = restaurant.layout.floors.reduce((total, item) => total + item.tables.length, 0);
+
+  const newTable = async () => {
+    if (!floor) return;
+    setEditorError('');
+    const targetArea = floor.areas?.find((area) => area.id === areaId) ?? floor.areas?.[0];
+    const etiqueta = `M-${placedTables + 1}`;
+
+    try {
+      if (token && targetArea) {
+        await createTableApi(token, restaurant.id, {
+          areaId: targetArea.id,
+          etiqueta,
+          capacidad: selectedShape.capacity,
+          forma: shape,
+        });
+        setEditorSuccess(`Mesa "${etiqueta}" agregada al área ${targetArea.name}.`);
+        await onReload();
+      } else {
+        dispatch(
+          addTable({
+            restaurantId: restaurant.id,
+            floorId: floor.id,
+            table: {
+              id: createId(),
+              label: etiqueta,
+              capacity: selectedShape.capacity,
+              status: 'available',
+              shape,
+              position: { x: 50, y: 50 },
+            },
+          }),
+        );
+      }
+    } catch (err) {
+      setEditorError(err instanceof ApiError ? err.message : 'No se pudo crear la mesa.');
+    }
+  };
+
+  const removeSelectedTable = async (tableId: string) => {
+    setEditorError('');
+    try {
+      if (token) {
+        await deleteTableApi(token, tableId);
+        setEditorSuccess('Mesa eliminada.');
+        await onReload();
+      } else {
+        dispatch(removeTable({ restaurantId: restaurant.id, floorId: floor.id, tableId }));
+      }
+    } catch (err) {
+      setEditorError(err instanceof ApiError ? err.message : 'Error al eliminar mesa.');
+    }
+  };
+
+  const saveTableCapacity = async () => {
+    setEditorError('');
+    setEditorSuccess('');
+    if (tableCapacity < 1) {
+      setEditorError('El límite debe ser al menos 1 mesa.');
+      return;
+    }
+    try {
+      if (token) {
+        await updateRestaurantApi(token, restaurant.id, { limiteMesas: tableCapacity });
+        setEditorSuccess(`Capacidad actualizada a ${tableCapacity} mesas.`);
+        await onReload();
+      } else {
+        setEditorSuccess(`Capacidad configurada en ${tableCapacity} mesas.`);
+      }
+    } catch (err) {
+      setEditorError(err instanceof ApiError ? err.message : 'No se pudo actualizar la capacidad.');
+    }
+  };
+
+  const togglePublish = async () => {
+    setEditorError('');
+    const nextStatus = true;
+    try {
+      if (token) {
+        await updateRestaurantApi(token, restaurant.id, { activo: nextStatus });
+        setEditorSuccess(
+          restaurant.status === 'published'
+            ? 'Actualizaciones publicadas en el catálogo.'
+            : 'Restaurante publicado en el catálogo.',
+        );
+        await onReload();
+      } else {
+        dispatch(
+          setRestaurantStatus({
+            restaurantId: restaurant.id,
+            status: 'published',
+          }),
+        );
+      }
+    } catch (err) {
+      setEditorError(err instanceof ApiError ? err.message : 'No se pudo actualizar estado.');
+    }
+  };
+
+  const schedule = restaurant.schedule ?? createDefaultSchedule();
+  const screens = [
+    { value: 'tables' as const, label: 'Distribución de mesas' },
+    { value: 'team' as const, label: 'Equipo y Accesos' },
+    { value: 'schedule' as const, label: 'Horario' },
+    { value: 'methods' as const, label: 'Tipos de reserva' },
+    { value: 'profile' as const, label: 'Imagen' },
+  ];
+
+  return (
+    <div className="space-y-5">
+      {/* Encabezado del restaurante seleccionado */}
+      <div className="flex flex-col justify-between gap-6 pb-2 sm:flex-row sm:items-end">
+        <div className="min-w-0">
+          <p className="mb-2 flex items-center gap-2 text-sm text-gray-500">
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 rounded-full ${restaurant.status === 'published' ? 'bg-emerald-600' : 'bg-gray-400'}`}
+            />
+            {restaurant.status === 'published' ? 'Publicado' : 'Borrador'}
+            <span aria-hidden="true">·</span>
+            <span className="truncate">{restaurant.type} · {restaurant.location}</span>
+          </p>
+          <h1 className="font-serif text-4xl font-medium tracking-tight">{restaurant.name}</h1>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={togglePublish}
+            className="inline-flex h-11 items-center gap-2 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black"
+          >
+            <Send className="h-4 w-4" />
+            {restaurant.status === 'published' ? 'Publicar cambios' : 'Publicar restaurante'}
+          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setActionsOpen((open) => !open)}
+              aria-label="Más acciones"
+              aria-haspopup="menu"
+              aria-expanded={actionsOpen}
+              className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-white text-brand-primary transition-colors hover:border-gray-300"
+            >
+              <Ellipsis className="h-5 w-5" />
+            </button>
+            {actionsOpen && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Cerrar menú"
+                  className="fixed inset-0 z-40 cursor-default"
+                  onClick={() => setActionsOpen(false)}
+                />
+                <div role="menu" className="absolute right-0 top-14 z-50 w-56 rounded-2xl border border-border bg-white p-2 shadow-xl">
+                  <Link
+                    role="menuitem"
+                    to={`/mesero/${restaurant.id}`}
+                    className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm text-gray-700 transition-colors hover:bg-brand-secondary"
+                  >
+                    <Utensils className="h-4 w-4" /> Vista de mesero
+                  </Link>
+                  <Link
+                    role="menuitem"
+                    to={`/recepcion/${restaurant.id}`}
+                    className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm text-gray-700 transition-colors hover:bg-brand-secondary"
+                  >
+                    <DoorOpen className="h-4 w-4" /> Abrir recepción
+                  </Link>
+                  <div className="my-1 border-t border-border" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setActionsOpen(false);
+                      onRemove(restaurant);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm text-gray-700 transition-colors hover:bg-red-50 hover:text-red-700"
+                  >
+                    <Trash2 className="h-4 w-4" /> Eliminar restaurante
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Alertas */}
+      <Notices
+        error={editorError}
+        success={editorSuccess}
+        onDismiss={() => {
+          setEditorError('');
+          setEditorSuccess('');
+        }}
+      />
+
+      {/* Navegación por pestañas */}
+      <nav aria-label="Secciones del restaurante" className="flex gap-8 overflow-x-auto border-b border-border">
+        {screens.map((screen) => (
+          <button
+            key={screen.value}
+            type="button"
+            onClick={() => {
+              setActiveScreen(screen.value);
+              setEditorError('');
+              setEditorSuccess('');
+            }}
+            aria-current={activeScreen === screen.value ? 'page' : undefined}
+            className={`-mb-px whitespace-nowrap border-b-2 pb-3 text-sm font-medium transition-colors ${
+              activeScreen === screen.value
+                ? 'border-brand-primary text-brand-primary'
+                : 'border-transparent text-gray-500 hover:text-brand-primary'
+            }`}
+          >
+            {screen.label}
+          </button>
+        ))}
+      </nav>
+
+      {/* Pantallas secundarias */}
+      {activeScreen === 'team' && (
+        <EmployeeManager restaurantId={restaurant.id} token={token} />
+      )}
+      {activeScreen === 'schedule' && (
+        <ScheduleEditor
+          restaurantId={restaurant.id}
+          schedule={schedule}
+          token={token}
+          onScheduleChange={onScheduleChange}
+        />
+      )}
+      {activeScreen === 'profile' && (
+        <ImageEditor restaurant={restaurant} token={token} onReload={onReload} />
+      )}
+      {activeScreen === 'methods' && (
+        <ReservationMethodsEditor restaurantId={restaurant.id} token={token} />
+      )}
+
+      {/* Pantalla principal de mesas y plano */}
+      {activeScreen === 'tables' && (
+        <div className="grid gap-10 xl:grid-cols-[minmax(0,1fr)_320px]">
+          {/* Plano */}
+          <div className="min-w-0 space-y-5">
+            {/* Pisos */}
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Pisos">
+              {restaurant.layout.floors.map((item) => {
+                const active = floor?.id === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex h-10 items-center rounded-full border text-sm font-medium transition-colors ${
+                      active
+                        ? 'border-brand-primary bg-brand-primary text-white'
+                        : 'border-border bg-white text-gray-600 hover:border-gray-300 hover:text-brand-primary'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setFloorId(item.id)}
+                      aria-pressed={active}
+                      className="h-full rounded-full pl-5 pr-3"
+                    >
+                      {item.name}
+                      <span className="ml-2 text-xs opacity-70">{item.tables.length}</span>
+                    </button>
+                    {active && restaurant.layout.floors.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeSelectedFloor(item.id)}
+                        className="mr-2 rounded-full p-1 transition-colors hover:bg-white/20"
+                        title={`Eliminar ${item.name}`}
+                        aria-label={`Eliminar ${item.name}`}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {(!active || restaurant.layout.floors.length === 1) && <span className="pr-2" />}
+                  </div>
+                );
+              })}
+              <button
+                type="button"
+                onClick={newFloor}
+                className="flex h-10 items-center gap-1.5 rounded-full px-4 text-sm font-medium text-gray-500 transition-colors hover:text-brand-primary"
+              >
+                <Plus className="h-4 w-4" /> Piso
+              </button>
+            </div>
+
+            {/* Áreas del piso */}
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Áreas del piso">
+              <span className="mr-1 text-sm text-gray-500">Áreas</span>
+              {floor?.areas?.map((area) => {
+                const active = area.id === areaId;
+                return (
+                  <div
+                    key={area.id}
+                    className={`flex h-9 items-center rounded-full border bg-white text-sm transition-colors ${
+                      active ? 'border-brand-primary text-brand-primary' : 'border-border text-gray-600 hover:border-gray-300'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setAreaId(area.id)}
+                      aria-pressed={active}
+                      className="h-full max-w-[160px] truncate rounded-full pl-4 pr-2 font-medium"
+                    >
+                      {area.name}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeSelectedArea(area.id)}
+                      className="mr-2 rounded-full p-1 text-gray-500 transition-colors hover:text-red-700"
+                      title={`Eliminar área ${area.name}`}
+                      aria-label={`Eliminar área ${area.name}`}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+              <div className="flex items-center">
+                <input
+                  value={areaName}
+                  onChange={(event) => setAreaName(event.target.value)}
+                  onKeyDown={(event) => event.key === 'Enter' && newArea()}
+                  placeholder="Nueva área"
+                  aria-label="Nombre de la nueva área"
+                  className="h-9 w-36 rounded-full border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary"
+                />
+                {areaName.trim() && (
+                  <button
+                    type="button"
+                    onClick={newArea}
+                    aria-label="Agregar área"
+                    className="ml-2 flex h-9 w-9 items-center justify-center rounded-full bg-brand-primary text-white transition-colors hover:bg-black"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+            {(!floor?.areas || floor.areas.length === 0) && (
+              <p className="text-sm text-gray-500">Crea un área para poder asignar y ordenar mesas.</p>
+            )}
+
+            {floor && (
+              <Canvas
+                restaurantId={restaurant.id}
+                token={token}
+                floor={floor}
+                onRemoveTable={removeSelectedTable}
+                onFloorChange={onFloorChange}
+              />
+            )}
+          </div>
+
+          {/* Panel lateral */}
+          <aside className="space-y-10 xl:pt-1">
+            <section>
+              <h3 className="font-serif text-xl font-medium">Añadir mesa</h3>
+              <p className="mt-1 text-sm text-gray-500">
+                {floor?.areas?.find((area) => area.id === areaId)
+                  ? `Se colocará en ${floor.areas.find((area) => area.id === areaId)?.name}.`
+                  : 'Elige un tipo de mesa.'}
+              </p>
+              <div className="mt-5 grid grid-cols-2 gap-3">
+                {shapes.map((item) => {
+                  const active = shape === item.value;
+                  const glyph = {
+                    'square-2': 'h-5 w-5 rounded-md',
+                    'square-4': 'h-5 w-5 rounded-md',
+                    'round-4': 'h-5 w-5 rounded-full',
+                    'rect-6': 'h-5 w-8 rounded-md',
+                    'rect-8': 'h-5 w-8 rounded-md',
+                    'large-group': 'h-5 w-10 rounded-lg',
+                  }[item.value];
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      onClick={() => setShape(item.value)}
+                      aria-pressed={active}
+                      className={`flex flex-col items-start gap-3 rounded-2xl border bg-white p-4 text-left transition-colors ${
+                        active ? 'border-brand-primary ring-1 ring-brand-primary' : 'border-border hover:border-gray-300'
+                      }`}
+                    >
+                      <span className={`border-2 border-brand-primary ${glyph}`} aria-hidden="true" />
+                      <span>
+                        <span className="block text-sm font-medium text-brand-primary">{item.label}</span>
+                        <span className="block text-xs text-gray-500">{item.capacity} personas</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                disabled={placedTables >= configuredTableCount || !floor?.areas?.length}
+                onClick={newTable}
+                className="mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-full bg-brand-primary text-sm font-medium text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Plus className="h-4 w-4" />
+                {placedTables >= configuredTableCount
+                  ? `Límite (${configuredTableCount}) alcanzado`
+                  : !floor?.areas?.length
+                  ? 'Agrega un área primero'
+                  : 'Añadir mesa'}
+              </button>
+            </section>
+
+            <section className="border-t border-border pt-8">
+              <h3 className="font-serif text-xl font-medium">Capacidad</h3>
+              <p className="mt-1 text-sm text-gray-500">
+                {placedTables} de {configuredTableCount} mesas colocadas
+              </p>
+              <div
+                className="mt-3 h-1.5 overflow-hidden rounded-full bg-border"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={configuredTableCount}
+                aria-valuenow={placedTables}
+              >
+                <div
+                  className="h-full rounded-full bg-brand-primary transition-all"
+                  style={{ width: `${Math.min(100, (placedTables / Math.max(1, configuredTableCount)) * 100)}%` }}
+                />
+              </div>
+              <label htmlFor="table-capacity" className="mb-2 mt-6 block text-sm font-medium text-gray-600">
+                Límite de mesas
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="table-capacity"
+                  type="number"
+                  min={Math.max(1, placedTables)}
+                  max={500}
+                  value={tableCapacity}
+                  onChange={(event) => setTableCapacity(Number(event.target.value))}
+                  className="h-11 min-w-0 flex-1 rounded-full border border-border bg-white px-5 text-sm outline-none focus:border-brand-primary"
+                />
+                <button
+                  type="button"
+                  onClick={saveTableCapacity}
+                  disabled={tableCapacity < placedTables}
+                  className="h-11 rounded-full border border-border bg-white px-5 text-sm font-medium text-brand-primary transition-colors hover:border-gray-300 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Guardar
+                </button>
+              </div>
+              {tableCapacity < placedTables && (
+                <p className="mt-2 text-sm text-red-700">
+                  Debe ser mayor o igual a las {placedTables} mesas ya colocadas.
+                </p>
+              )}
+            </section>
+          </aside>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EmployeeManager({
+  restaurantId,
+  token,
+}: {
+  restaurantId: string;
+  token: string;
+}) {
+  const [employees, setEmployees] = useState<ApiEmployee[]>([]);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState<RestaurantEmployee['role']>('waiter');
-  const addEmployee = (event: FormEvent) => {
+  const [password, setPassword] = useState('');
+  const [role, setRole] = useState<'RECEPCIONISTA' | 'MESERO'>('MESERO');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const load = useCallback(async () => {
+    if (!token) return;
+    try {
+      const { empleados } = await getEmployees(token, restaurantId);
+      setEmployees(empleados);
+    } catch {
+      // Ignorar si no hay conexión
+    }
+  }, [restaurantId, token]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const addEmployee = async (event: FormEvent) => {
     event.preventDefault();
+    setError('');
+    setSuccess('');
     const normalizedEmail = email.trim().toLowerCase();
-    if (!name.trim() || !normalizedEmail || employees.some((employee) => employee.email === normalizedEmail)) return;
-    dispatch(createEmployee({ id: createId(), restaurantId, name: name.trim(), email: normalizedEmail, role }));
-    setName(''); setEmail('');
+    if (password.length < 8) {
+      setError('La contraseña debe tener al menos 8 caracteres.');
+      return;
+    }
+
+    try {
+      if (token) {
+        await createEmployeeApi(token, restaurantId, {
+          nombre: name.trim(),
+          email: normalizedEmail,
+          password,
+          rol: role,
+        });
+        setName('');
+        setEmail('');
+        setPassword('');
+        setSuccess('Cuenta creada y vinculada al restaurante.');
+        await load();
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Error al crear la cuenta de empleado.');
+    }
   };
-  return <section className="rounded-2xl border border-border bg-white p-5 shadow-sm"><h3 className="mb-1 font-medium">Cuentas del equipo</h3><p className="mb-4 text-xs text-gray-500">Crea accesos para meseros y recepcionistas. Entrarán desde el mismo login.</p><form onSubmit={addEmployee} className="grid gap-3 md:grid-cols-[1fr_1fr_180px_auto]"><input required value={name} onChange={(event) => setName(event.target.value)} placeholder="Nombre" className="rounded-xl border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-gray-400" /><input required type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="correo@restaurante.com" className="rounded-xl border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-gray-400" /><select value={role} onChange={(event) => setRole(event.target.value as RestaurantEmployee['role'])} className="rounded-xl border border-gray-200 px-3 py-2.5 text-sm outline-none"><option value="waiter">Mesero</option><option value="receptionist">Recepcionista</option></select><button className="rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-medium text-white">Agregar cuenta</button></form><div className="mt-4 space-y-2">{employees.map((employee) => <div key={employee.id} className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2.5 text-sm"><span><strong className="font-medium">{employee.name}</strong><span className="ml-2 text-gray-500">{employee.email} · {employee.role === 'waiter' ? 'Mesero' : 'Recepcionista'}</span></span><button type="button" onClick={() => dispatch(removeEmployee(employee.id))} className="rounded-lg px-2 py-1 text-xs text-red-600 hover:bg-red-50">Eliminar</button></div>)}</div></section>;
+
+  const toggleActive = async (employeeId: string, currentActive: boolean) => {
+    setError('');
+    try {
+      if (token) {
+        await updateEmployeeApi(token, employeeId, { activo: !currentActive });
+        setSuccess(currentActive ? 'Cuenta desactivada.' : 'Cuenta reactivada.');
+        await load();
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'No se pudo actualizar el empleado.');
+    }
+  };
+
+  return (
+    <section className="max-w-3xl pt-2">
+      <h3 className="font-serif text-2xl font-medium">Equipo y accesos</h3>
+      <p className="mb-8 mt-1 text-sm text-gray-500">
+        Registra credenciales para meseros y recepcionistas. Podrán ingresar al sistema desde la pantalla de login.
+      </p>
+
+      <Notices error={error} success={success} onDismiss={() => { setError(''); setSuccess(''); }} />
+
+      <form onSubmit={addEmployee} className="grid gap-3 sm:grid-cols-2 md:grid-cols-4">
+        <input
+          required
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="Nombre"
+          className="h-11 rounded-xl border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary"
+        />
+        <input
+          required
+          type="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          placeholder="correo@equipo.com"
+          className="h-11 rounded-xl border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary"
+        />
+        <input
+          required
+          type="password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          placeholder="Contraseña (mín 8 car.)"
+          className="h-11 rounded-xl border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary"
+        />
+        <select
+          value={role}
+          onChange={(event) => setRole(event.target.value as 'RECEPCIONISTA' | 'MESERO')}
+          className="h-11 rounded-xl border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary"
+        >
+          <option value="MESERO">Mesero</option>
+          <option value="RECEPCIONISTA">Recepcionista</option>
+        </select>
+        <button className="h-11 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black sm:col-span-2 md:col-span-4 md:justify-self-start">
+          Crear cuenta de personal
+        </button>
+      </form>
+
+      <div className="mt-12 border-t border-border pt-8">
+        <h4 className="font-serif text-xl font-medium">Empleados registrados</h4>
+        {employees.length === 0 ? (
+          <p className="py-4 text-sm text-gray-500">No hay empleados registrados en este restaurante.</p>
+        ) : (
+          <div className="mt-2 divide-y divide-border">
+          {employees.map((employee) => (
+            <div
+              key={employee.id}
+              className={`flex items-center justify-between gap-4 py-4 text-sm ${employee.activo ? '' : 'opacity-60'}`}
+            >
+              <span className="min-w-0">
+                <span className="block truncate font-medium text-brand-primary">{employee.nombre}</span>
+                <span className="mt-0.5 block truncate text-gray-500">
+                  {employee.email} · {employee.rol === 'MESERO' ? 'Mesero' : 'Recepcionista'}
+                  {!employee.activo && ' · Inactivo'}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => toggleActive(employee.id, employee.activo)}
+                className="shrink-0 rounded-full border border-border bg-white px-4 py-1.5 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300"
+              >
+                {employee.activo ? 'Desactivar' : 'Activar'}
+              </button>
+            </div>
+          ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
 }
 
-function ScheduleEditor({ restaurantId, schedule }: { restaurantId: string; schedule: RestaurantSchedule }) {
+function ScheduleEditor({
+  restaurantId,
+  schedule,
+  token,
+  onScheduleChange,
+}: {
+  restaurantId: string;
+  schedule: RestaurantSchedule;
+  token: string;
+  onScheduleChange: (day: Weekday, changes: Partial<RestaurantHours>) => void;
+}) {
   const dispatch = useAppDispatch();
-  return <section className="rounded-2xl border border-border bg-white p-5 shadow-sm"><h3 className="mb-1 flex items-center gap-2 font-medium"><CalendarClock className="h-4 w-4" /> Editar horario</h3><p className="mb-4 text-xs text-gray-500">Define cuándo acepta reservaciones tu restaurante.</p><div className="space-y-2">{weekdays.map((day) => { const hours = schedule[day.value]; return <div key={day.value} className="grid items-center gap-2 sm:grid-cols-[1fr_auto_1fr_1fr]"><label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={hours.enabled} onChange={(event) => dispatch(updateRestaurantDay({ restaurantId, day: day.value, changes: { enabled: event.target.checked } }))} className="h-4 w-4 accent-brand-primary" /> {day.label}</label><span className="hidden text-xs text-gray-400 sm:inline">de</span><input aria-label={`Apertura ${day.label}`} type="time" value={hours.open} disabled={!hours.enabled} onChange={(event) => dispatch(updateRestaurantDay({ restaurantId, day: day.value, changes: { open: event.target.value } }))} className="rounded-lg border border-gray-200 px-2 py-1.5 text-sm disabled:bg-gray-100 disabled:text-gray-400" /><input aria-label={`Cierre ${day.label}`} type="time" value={hours.close} disabled={!hours.enabled} onChange={(event) => dispatch(updateRestaurantDay({ restaurantId, day: day.value, changes: { close: event.target.value } }))} className="rounded-lg border border-gray-200 px-2 py-1.5 text-sm disabled:bg-gray-100 disabled:text-gray-400" /></div>; })}</div></section>;
+  const [success, setSuccess] = useState('');
+  const [error, setError] = useState('');
+
+  const updateDay = (day: Weekday, changes: Partial<RestaurantHours>) => {
+    dispatch(updateRestaurantDay({ restaurantId, day, changes }));
+    onScheduleChange(day, changes);
+  };
+
+  const saveToApi = async () => {
+    setError('');
+    setSuccess('');
+    if (!token) return;
+
+    const horariosToSend: ApiHours[] = weekdays
+      .filter((day) => schedule[day.value]?.enabled)
+      .map((day) => ({
+        diaSemana: day.dayIndex,
+        apertura: schedule[day.value].open,
+        cierre: schedule[day.value].close,
+      }));
+
+    try {
+      await replaceHoursApi(token, restaurantId, horariosToSend);
+      setSuccess('Horario guardado.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Error al guardar horario.');
+    }
+  };
+
+  return (
+    <section className="max-w-3xl pt-2">
+      <div className="flex items-start justify-between gap-4">
+        <h3 className="font-serif text-2xl font-medium">Horario de servicio</h3>
+        {token && (
+          <button
+            type="button"
+            onClick={saveToApi}
+            className="h-11 shrink-0 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black"
+          >
+            Guardar horario
+          </button>
+        )}
+      </div>
+      <p className="mb-8 mt-1 text-sm text-gray-500">
+        Define los días y rangos en los que el restaurante admite reservaciones.
+      </p>
+
+      <Notices error={error} success={success} onDismiss={() => { setError(''); setSuccess(''); }} />
+
+      <div className="divide-y divide-border">
+        {weekdays.map((day) => {
+          const hours = schedule[day.value];
+          return (
+            <div
+              key={day.value}
+              className="grid items-center gap-3 py-3.5 sm:grid-cols-[160px_auto_1fr_1fr]"
+            >
+              <label className="flex items-center gap-3 text-sm font-medium text-brand-primary">
+                <input
+                  type="checkbox"
+                  checked={hours.enabled}
+                  onChange={(event) => updateDay(day.value, { enabled: event.target.checked })}
+                  className="h-4 w-4 accent-brand-primary rounded"
+                />
+                {day.label}
+              </label>
+              <span className="hidden text-sm text-gray-500 sm:inline">de</span>
+              <input
+                aria-label={`Apertura ${day.label}`}
+                type="time"
+                value={hours.open}
+                disabled={!hours.enabled}
+                onChange={(event) => updateDay(day.value, { open: event.target.value })}
+                className="h-10 rounded-full border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary disabled:cursor-not-allowed disabled:opacity-40"
+              />
+              <input
+                aria-label={`Cierre ${day.label}`}
+                type="time"
+                value={hours.close}
+                disabled={!hours.enabled}
+                onChange={(event) => updateDay(day.value, { close: event.target.value })}
+                className="h-10 rounded-full border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary disabled:cursor-not-allowed disabled:opacity-40"
+              />
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
 }
 
-function ReservationMethodsEditor({ restaurantId, methods }: { restaurantId: string; methods: ReservationMethod[] }) {
+const PAID_CODES = ['AUTO_FIXED', 'PER_PERSON', 'TABLE_FIXED', 'TABLE_PER_PERSON'];
+
+function ReservationMethodsEditor({
+  restaurantId,
+  token,
+}: {
+  restaurantId: string;
+  token: string;
+}) {
+  const [activeCodes, setActiveCodes] = useState<string[]>(['AUTO_FREE', 'TABLE_FREE']);
+  const [fixedPrice, setFixedPrice] = useState('200');
+  const [personPrice, setPersonPrice] = useState('75');
+  const [tableFixedPrice, setTableFixedPrice] = useState('250');
+  const [tablePersonPrice, setTablePersonPrice] = useState('90');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const priceFor = (code: string) =>
+    code === 'AUTO_FIXED' ? Number(fixedPrice)
+      : code === 'PER_PERSON' ? Number(personPrice)
+        : code === 'TABLE_FIXED' ? Number(tableFixedPrice)
+          : code === 'TABLE_PER_PERSON' ? Number(tablePersonPrice)
+            : undefined;
+
+  const load = useCallback(async () => {
+    if (!token) return;
+    try {
+      const { modalidades } = await getRestaurantReservationMethods(token, restaurantId);
+      setActiveCodes(modalidades.filter((m) => m.activa).map((m) => m.codigo));
+      const fixed = modalidades.find((m) => m.codigo === 'AUTO_FIXED');
+      const person = modalidades.find((m) => m.codigo === 'PER_PERSON');
+      if (typeof fixed?.importe === 'number') setFixedPrice(String(fixed.importe));
+      if (typeof person?.importe === 'number') setPersonPrice(String(person.importe));
+      const tableFixed = modalidades.find((m) => m.codigo === 'TABLE_FIXED');
+      const tablePerson = modalidades.find((m) => m.codigo === 'TABLE_PER_PERSON');
+      if (typeof tableFixed?.importe === 'number') setTableFixedPrice(String(tableFixed.importe));
+      if (typeof tablePerson?.importe === 'number') setTablePersonPrice(String(tablePerson.importe));
+    } catch {
+      // Ignorar si falla
+    }
+  }, [restaurantId, token]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const toggle = async (code: string) => {
+    setError('');
+    setSuccess('');
+    const nextCodes = activeCodes.includes(code)
+      ? activeCodes.filter((c) => c !== code)
+      : [...activeCodes, code];
+
+    if (nextCodes.length === 0) {
+      setError('Debes mantener al menos una modalidad activa.');
+      return;
+    }
+    if (code === 'AUTO_FIXED' && nextCodes.includes(code) && (!fixedPrice.trim() || Number(fixedPrice) <= 0)) {
+      setError('Indica una tarifa fija mayor a cero.');
+      return;
+    }
+    if (code === 'PER_PERSON' && nextCodes.includes(code) && (!personPrice.trim() || Number(personPrice) <= 0)) {
+      setError('Indica una tarifa por persona mayor a cero.');
+      return;
+    }
+
+    if (code === 'TABLE_FIXED' && nextCodes.includes(code) && (!tableFixedPrice.trim() || Number(tableFixedPrice) <= 0)) {
+      setError('Indica una tarifa fija de mesa mayor a cero.');
+      return;
+    }
+    if (code === 'TABLE_PER_PERSON' && nextCodes.includes(code) && (!tablePersonPrice.trim() || Number(tablePersonPrice) <= 0)) {
+      setError('Indica una tarifa por persona (mesa) mayor a cero.');
+      return;
+    }
+
+    setActiveCodes(nextCodes);
+
+    if (token) {
+      try {
+        await updateMethodsApi(
+          token,
+          restaurantId,
+          reservationMethodsList.map((m) => ({
+            codigo: m.backendCode,
+            activa: nextCodes.includes(m.backendCode),
+            importe: priceFor(m.backendCode),
+          })),
+        );
+        setSuccess('Modalidades actualizadas.');
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : 'Error al guardar modalidades.');
+      }
+    }
+  };
+
+  const savePrices = async () => {
+    setError('');
+    setSuccess('');
+    if ([fixedPrice, personPrice, tableFixedPrice, tablePersonPrice].some((v) => !v.trim() || Number(v) <= 0)) {
+      setError('Las tarifas deben ser mayores a cero.');
+      return;
+    }
+    try {
+      await updateMethodsApi(
+        token,
+        restaurantId,
+        reservationMethodsList.map((m) => ({
+          codigo: m.backendCode,
+          activa: activeCodes.includes(m.backendCode),
+          importe: priceFor(m.backendCode),
+        })),
+      );
+      setSuccess('Tarifas actualizadas.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Error al guardar las tarifas.');
+    }
+  };
+
+  const prices: Record<string, { value: string; set: (value: string) => void; unit: string }> = {
+    AUTO_FIXED: { value: fixedPrice, set: setFixedPrice, unit: 'por reserva' },
+    PER_PERSON: { value: personPrice, set: setPersonPrice, unit: 'por persona' },
+    TABLE_FIXED: { value: tableFixedPrice, set: setTableFixedPrice, unit: 'por reserva' },
+    TABLE_PER_PERSON: { value: tablePersonPrice, set: setTablePersonPrice, unit: 'por persona' },
+  };
+  const freeMethods = reservationMethodsList.filter((method) => !PAID_CODES.includes(method.backendCode));
+  const paidMethods = reservationMethodsList.filter((method) => PAID_CODES.includes(method.backendCode));
+
+  const renderMethod = (method: (typeof reservationMethodsList)[number]) => {
+    const isChecked = activeCodes.includes(method.backendCode);
+    const price = prices[method.backendCode];
+    const labelId = `method-${method.value}`;
+    return (
+      <li key={method.value} className="px-5 py-5">
+        <div className="flex items-center justify-between gap-6">
+          <div className="min-w-0">
+            <p id={labelId} className="text-base font-medium text-brand-primary">{method.label}</p>
+            <p className="mt-1 text-sm leading-relaxed text-gray-500">{method.description}</p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isChecked}
+            aria-labelledby={labelId}
+            onClick={() => toggle(method.backendCode)}
+            className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${isChecked ? 'bg-brand-primary' : 'bg-gray-300'}`}
+          >
+            <span
+              aria-hidden="true"
+              className={`absolute left-1 top-1 h-5 w-5 rounded-full bg-[#fff] shadow transition-transform ${isChecked ? 'translate-x-5' : ''}`}
+            />
+          </button>
+        </div>
+        {isChecked && price && (
+          <label className="mt-4 flex items-center gap-3 text-sm text-gray-500">
+            Tarifa
+            <span className="flex h-11 w-44 items-center rounded-full border border-border bg-white px-5 focus-within:border-brand-primary">
+              <span className="mr-2 text-gray-500">$</span>
+              <input
+                type="number"
+                min={0}
+                max={100000}
+                step="0.01"
+                value={price.value}
+                onChange={(event) => price.set(event.target.value)}
+                className="min-w-0 flex-1 bg-transparent text-sm text-brand-primary outline-none"
+              />
+              <span className="ml-2 text-xs text-gray-500">MXN</span>
+            </span>
+            {price.unit}
+          </label>
+        )}
+      </li>
+    );
+  };
+
+  return (
+    <section className="max-w-6xl pt-2">
+      <h3 className="font-serif text-2xl font-medium">Tipos de reserva</h3>
+      <p className="mb-10 mt-1 text-sm text-gray-500">
+        Activa las modalidades que tus comensales podrán elegir al reservar.
+      </p>
+
+      <Notices error={error} success={success} onDismiss={() => { setError(''); setSuccess(''); }} />
+
+      <div className="grid items-start gap-10 lg:grid-cols-2">
+        <div>
+          <h4 className="font-serif text-xl font-medium">Con pago</h4>
+          <p className="mb-4 mt-1 text-sm text-gray-500">Se cobra una tarifa al confirmar la reserva.</p>
+          <ul className="divide-y divide-border rounded-2xl border border-border bg-card">
+            {paidMethods.map(renderMethod)}
+          </ul>
+        </div>
+        <div>
+          <h4 className="font-serif text-xl font-medium">Sin costo</h4>
+          <p className="mb-4 mt-1 text-sm text-gray-500">El comensal reserva sin pagar.</p>
+          <ul className="divide-y divide-border rounded-2xl border border-border bg-card">
+            {freeMethods.map(renderMethod)}
+          </ul>
+          {PAID_CODES.some((code) => activeCodes.includes(code)) && (
+            <button
+              type="button"
+              onClick={savePrices}
+              className="mt-6 h-11 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black"
+            >
+              Guardar tarifas
+            </button>
+          )}
+        </div>
+
+      </div>
+    </section>
+  );
+}
+
+function Canvas({
+  restaurantId,
+  token,
+  floor,
+  onRemoveTable,
+  onFloorChange,
+}: {
+  restaurantId: string;
+  token: string;
+  floor: FloorLayout;
+  onRemoveTable: (tableId: string) => void;
+  onFloorChange: (floorId: string, update: (floor: FloorLayout) => FloorLayout) => void;
+}) {
   const dispatch = useAppDispatch();
-  const toggleMethod = (method: ReservationMethod) => dispatch(setReservationMethods({ restaurantId, methods: methods.includes(method) ? methods.filter((item) => item !== method) : [...methods, method] }));
-  return <section className="rounded-2xl border border-border bg-white p-5 shadow-sm"><h3 className="mb-1 font-medium">Tipos de reserva</h3><p className="mb-4 text-xs text-gray-500">Selecciona las modalidades que tus clientes podrán agregar.</p><div className="max-h-80 space-y-2 overflow-y-auto pr-1">{reservationMethods.map((method) => <label key={method.value} className={`flex cursor-pointer gap-3 rounded-xl border p-3 transition-colors ${methods.includes(method.value) ? 'border-brand-primary bg-brand-secondary' : 'border-gray-100 hover:bg-gray-50'}`}><input type="checkbox" checked={methods.includes(method.value)} onChange={() => toggleMethod(method.value)} className="mt-1 h-4 w-4 accent-brand-primary" /><span className="min-w-0"><span className="flex items-center gap-2 text-sm font-medium text-gray-700">{method.label}{method.paid && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">Pago</span>}</span><span className="mt-1 block text-xs text-gray-500">{method.description}</span></span></label>)}</div>{methods.length === 0 && <p className="mt-3 text-xs text-red-600">Selecciona al menos una modalidad para aceptar reservaciones.</p>}</section>;
+  const ref = useRef<HTMLDivElement>(null);
+
+  const point = (event: PointerEvent) => {
+    const box = ref.current!.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(100, ((event.clientX - box.left) / box.width) * 100)),
+      y: Math.max(0, Math.min(100, ((event.clientY - box.top) / box.height) * 100)),
+    };
+  };
+
+  const moveTableFrom = (table: TableInfo, event: React.PointerEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    let latestPosition = table.position;
+    const move = (pointer: PointerEvent) => {
+      const position = point(pointer);
+      latestPosition = {
+        x: Math.max(4, Math.min(96, position.x)),
+        y: Math.max(5, Math.min(95, position.y)),
+      };
+      dispatch(
+        moveTable({
+          restaurantId,
+          floorId: floor.id,
+          tableId: table.id,
+          position: latestPosition,
+        }),
+      );
+      onFloorChange(floor.id, (currentFloor) => ({
+        ...currentFloor,
+        tables: currentFloor.tables.map((item) =>
+          item.id === table.id ? { ...item, position: latestPosition } : item,
+        ),
+      }));
+    };
+    bindPointer(move, () => {
+      const destination = floor.areas?.find((area) =>
+        latestPosition.x >= area.position.x
+        && latestPosition.x <= area.position.x + area.size.width
+        && latestPosition.y >= area.position.y
+        && latestPosition.y <= area.position.y + area.size.height,
+      );
+      const nextAreaId = destination?.id ?? table.areaId;
+
+      if (destination && destination.id !== table.areaId) {
+        dispatch(
+          moveTable({
+            restaurantId,
+            floorId: floor.id,
+            tableId: table.id,
+            position: latestPosition,
+            areaId: destination.id,
+            area: destination.name,
+          }),
+        );
+        onFloorChange(floor.id, (currentFloor) => ({
+          ...currentFloor,
+          tables: currentFloor.tables.map((item) =>
+            item.id === table.id ? { ...item, areaId: destination.id, area: destination.name } : item,
+          ),
+        }));
+      }
+
+      if (token) {
+        void updateTableApi(token, table.id, {
+          posX: latestPosition.x,
+          posY: latestPosition.y,
+          ...(nextAreaId !== table.areaId ? { areaId: nextAreaId } : {}),
+        });
+      }
+    });
+  };
+
+  const moveAreaFrom = (area: RestaurantArea, event: React.PointerEvent<HTMLDivElement>) => {
+    if ((event.target as HTMLElement).dataset.resize) return;
+    event.preventDefault();
+    const start = point(event.nativeEvent);
+    const origin = area.position;
+    let latestPosition = origin;
+    const move = (pointer: PointerEvent) => {
+      const now = point(pointer);
+      latestPosition = {
+        x: Math.max(0, Math.min(100 - area.size.width, origin.x + now.x - start.x)),
+        y: Math.max(0, Math.min(100 - area.size.height, origin.y + now.y - start.y)),
+      };
+      dispatch(
+        updateArea({
+          restaurantId,
+          floorId: floor.id,
+          areaId: area.id,
+          changes: {
+            position: latestPosition,
+          },
+        }),
+      );
+      onFloorChange(floor.id, (currentFloor) => ({
+        ...currentFloor,
+        areas: currentFloor.areas?.map((item) =>
+          item.id === area.id ? { ...item, position: latestPosition } : item,
+        ),
+      }));
+    };
+    bindPointer(move, () => {
+      if (token) {
+        void updateAreaApi(token, area.id, {
+          posX: latestPosition.x,
+          posY: latestPosition.y,
+        });
+      }
+    });
+  };
+
+  const resizeAreaFrom = (area: RestaurantArea, event: React.PointerEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const start = point(event.nativeEvent);
+    const origin = area.size;
+    let latestSize = origin;
+    const move = (pointer: PointerEvent) => {
+      const now = point(pointer);
+      latestSize = {
+        width: Math.max(10, Math.min(100 - area.position.x, origin.width + now.x - start.x)),
+        height: Math.max(10, Math.min(100 - area.position.y, origin.height + now.y - start.y)),
+      };
+      dispatch(
+        updateArea({
+          restaurantId,
+          floorId: floor.id,
+          areaId: area.id,
+          changes: {
+            size: latestSize,
+          },
+        }),
+      );
+      onFloorChange(floor.id, (currentFloor) => ({
+        ...currentFloor,
+        areas: currentFloor.areas?.map((item) =>
+          item.id === area.id ? { ...item, size: latestSize } : item,
+        ),
+      }));
+    };
+    bindPointer(move, () => {
+      if (token) {
+        void updateAreaApi(token, area.id, {
+          ancho: latestSize.width,
+          alto: latestSize.height,
+        });
+      }
+    });
+  };
+
+  const bindPointer = (move: (event: PointerEvent) => void, onEnd: () => void) => {
+    const end = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      onEnd();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+  };
+
+  return (
+    <section className="min-w-0">
+      <div
+        ref={ref}
+        className="relative h-[560px] overflow-hidden rounded-2xl border border-border bg-stone-50"
+        data-plan="canvas"
+        style={{
+          backgroundImage: 'radial-gradient(#d6d3d1 1px, transparent 1px)',
+          backgroundSize: '22px 22px',
+        }}
+      >
+        {floor.areas?.map((area) => (
+          <div
+            key={area.id}
+            onPointerDown={(event) => moveAreaFrom(area, event)}
+            className="absolute cursor-move select-none rounded-xl border border-dashed border-stone-300 p-3 text-xs font-medium text-stone-500"
+            data-plan="area"
+            style={{
+              left: `${area.position.x}%`,
+              top: `${area.position.y}%`,
+              width: `${area.size.width}%`,
+              height: `${area.size.height}%`,
+              backgroundColor: area.color,
+            }}
+          >
+            <span>{area.name}</span>
+            <button
+              data-resize="true"
+              onPointerDown={(event) => resizeAreaFrom(area, event)}
+              className="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize rounded-tl bg-stone-400/60"
+              aria-label={`Cambiar tamaño de ${area.name}`}
+            />
+          </div>
+        ))}
+
+        {floor.tables.map((table) => (
+          <div
+            key={table.id}
+            className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
+            style={{ left: `${table.position.x}%`, top: `${table.position.y}%` }}
+          >
+            <button
+              onPointerDown={(event) => moveTableFrom(table, event)}
+              className={`flex touch-none flex-col items-center justify-center border-2 border-brand-primary bg-white text-xs font-semibold text-brand-primary shadow-md hover:shadow-lg ${tableStyles[table.shape]}`}
+            >
+              <span>{table.label}</span>
+              <span className="text-[10px] font-normal text-gray-500">{table.capacity} pers.</span>
+            </button>
+            <button
+              onClick={() => onRemoveTable(table.id)}
+              className="absolute -right-2 -top-2 z-20 rounded-full border border-border bg-white p-0.5 text-gray-500 shadow-sm transition-colors hover:text-red-700"
+              aria-label={`Eliminar mesa ${table.label}`}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
 }
 
-function CapacityEditor({ restaurant }: { restaurant: ManagedRestaurant }) {
-  const dispatch = useAppDispatch();
-  const [tables, setTables] = useState(restaurant.tableCount ?? 10);
-  const save = () => dispatch(updateRestaurantCapacity({ restaurantId: restaurant.id, tableCount: Math.max(1, tables) }));
-  return <section className="rounded-2xl border border-border bg-white p-5 shadow-sm"><h3 className="mb-1 flex items-center gap-2 font-medium"><TableProperties className="h-4 w-4" /> Capacidad del restaurante</h3><p className="mb-4 text-xs text-gray-500">Define el número total de mesas que tendrá el plano.</p><div className="max-w-sm"><NumberField label="Número de mesas" value={tables} setValue={setTables} min={1} /></div><button onClick={save} className="mt-4 rounded-xl bg-brand-primary px-4 py-2.5 text-sm font-medium text-white">Guardar capacidad</button></section>;
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+
+function ImageEditor({
+  restaurant,
+  token,
+  onReload,
+}: {
+  restaurant: ManagedRestaurant;
+  token: string;
+  onReload: () => void | Promise<void>;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    setError('');
+    setSuccess('');
+    if (!IMAGE_TYPES.includes(file.type)) {
+      setError('Usa una imagen JPG, PNG o WebP.');
+      return;
+    }
+    if (file.size > IMAGE_MAX_BYTES) {
+      setError('La imagen pesa más de 5 MB. Elige una más ligera.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await uploadRestaurantImage(restaurant.id, file, token);
+      await onReload();
+      setSuccess('Imagen actualizada.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'No se pudo subir la imagen.');
+    } finally {
+      setBusy(false);
+      if (inputRef.current) inputRef.current.value = '';
+    }
+  };
+
+  const remove = async () => {
+    setError('');
+    setSuccess('');
+    setBusy(true);
+    try {
+      await deleteRestaurantImage(restaurant.id, token);
+      await onReload();
+      setSuccess('Imagen eliminada.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'No se pudo eliminar la imagen.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="max-w-5xl pt-2">
+      <h3 className="font-serif text-2xl font-medium">Imagen del restaurante</h3>
+      <p className="mb-10 mt-1 text-sm text-gray-500">
+        Es la foto que verán los comensales en el catálogo y en el carrusel.
+      </p>
+
+      <Notices error={error} success={success} onDismiss={() => { setError(''); setSuccess(''); }} />
+
+      <div className="grid items-start gap-10 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="relative aspect-[4/3] overflow-hidden rounded-[2rem] bg-brand-primary shadow-md">
+          {restaurant.image ? (
+            <img src={restaurant.image} alt={`Imagen de ${restaurant.name}`} className="absolute inset-0 h-full w-full object-cover" />
+          ) : (
+            <div
+              className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,_rgba(255,255,255,0.22),_transparent_42%),linear-gradient(135deg,_#30251f,_#6c4e3a)]"
+              aria-hidden="true"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-80" />
+          <div className="absolute inset-x-0 bottom-0 p-8 text-white">
+            <span className="mb-3 inline-block rounded-full border border-white/20 bg-white/20 px-3 py-1 text-xs font-medium uppercase tracking-wider backdrop-blur-sm">
+              {restaurant.type}
+            </span>
+            <p className="font-serif text-3xl font-medium leading-tight">{restaurant.name}</p>
+            <p className="mt-2 text-sm text-white/80">{restaurant.location}</p>
+          </div>
+          {!restaurant.image && (
+            <p className="absolute inset-x-0 top-1/3 text-center text-sm text-white/70">Aún no hay imagen</p>
+          )}
+        </div>
+
+        <div className="space-y-6">
+          <div>
+            <h4 className="font-serif text-xl font-medium">Cómo se verá</h4>
+            <p className="mt-1 text-sm leading-relaxed text-gray-500">
+              Así aparece tu tarjeta en el catálogo. El texto va sobre la foto, así que conviene una imagen
+              horizontal y no muy clara.
+            </p>
+          </div>
+          <input
+            ref={inputRef}
+            type="file"
+            accept={IMAGE_TYPES.join(',')}
+            className="sr-only"
+            aria-label="Elegir imagen"
+            onChange={(event) => upload(event.target.files?.[0])}
+          />
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              disabled={busy || !token}
+              onClick={() => inputRef.current?.click()}
+              className="inline-flex h-11 items-center gap-2 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ImagePlus className="h-4 w-4" />
+              {busy ? 'Procesando…' : restaurant.image ? 'Cambiar imagen' : 'Subir imagen'}
+            </button>
+            {restaurant.image && (
+              <button
+                type="button"
+                disabled={busy || !token}
+                onClick={remove}
+                className="h-11 rounded-full border border-border bg-white px-6 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Quitar
+              </button>
+            )}
+          </div>
+          <p className="text-sm text-gray-500">JPG, PNG o WebP, máximo 5 MB. Recomendado: 1200 px de ancho o más.</p>
+          {!token && <p className="text-sm text-gray-500">Inicia sesión de nuevo para subir una imagen.</p>}
+        </div>
+      </div>
+    </section>
+  );
 }
 
-function Canvas({ restaurantId, floor }: { restaurantId: string; floor: FloorLayout }) {
-  const dispatch = useAppDispatch(); const ref = useRef<HTMLDivElement>(null);
-  const point = (event: PointerEvent) => { const box = ref.current!.getBoundingClientRect(); return { x: Math.max(0, Math.min(100, ((event.clientX - box.left) / box.width) * 100)), y: Math.max(0, Math.min(100, ((event.clientY - box.top) / box.height) * 100)) }; };
-  const moveTableFrom = (table: TableInfo, event: React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); const move = (pointer: PointerEvent) => { const position = point(pointer); dispatch(moveTable({ restaurantId, floorId: floor.id, tableId: table.id, position: { x: Math.max(4, Math.min(96, position.x)), y: Math.max(5, Math.min(95, position.y)) } })); }; bindPointer(move); };
-  const moveAreaFrom = (area: RestaurantArea, event: React.PointerEvent<HTMLDivElement>) => { if ((event.target as HTMLElement).dataset.resize) return; event.preventDefault(); const start = point(event.nativeEvent); const origin = area.position; const move = (pointer: PointerEvent) => { const now = point(pointer); dispatch(updateArea({ restaurantId, floorId: floor.id, areaId: area.id, changes: { position: { x: Math.max(0, Math.min(100 - area.size.width, origin.x + now.x - start.x)), y: Math.max(0, Math.min(100 - area.size.height, origin.y + now.y - start.y)) } } })); }; bindPointer(move); };
-  const resizeAreaFrom = (area: RestaurantArea, event: React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); const start = point(event.nativeEvent); const origin = area.size; const move = (pointer: PointerEvent) => { const now = point(pointer); dispatch(updateArea({ restaurantId, floorId: floor.id, areaId: area.id, changes: { size: { width: Math.max(10, Math.min(100 - area.position.x, origin.width + now.x - start.x)), height: Math.max(10, Math.min(100 - area.position.y, origin.height + now.y - start.y)) } } })); }; bindPointer(move); };
-  const bindPointer = (move: (event: PointerEvent) => void) => { const end = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); }; window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); };
-  return <section className="min-w-0 rounded-2xl border border-border bg-white p-4 shadow-sm"><div className="mb-3 flex items-center justify-between"><div><h3 className="font-medium">Plano: {floor.name}</h3><p className="text-xs text-gray-500">Arrastra áreas o mesas. Redimensiona un área desde su esquina.</p></div><span className="rounded-full bg-gray-100 px-3 py-1 text-xs text-gray-500">{floor.tables.length} mesas colocadas</span></div><div ref={ref} className="relative h-[480px] overflow-hidden rounded-xl border border-gray-200 bg-stone-50" style={{ backgroundImage: 'radial-gradient(#d6d3d1 1px, transparent 1px)', backgroundSize: '22px 22px' }}>{floor.areas?.map((area) => <div key={area.id} onPointerDown={(event) => moveAreaFrom(area, event)} className="absolute cursor-move select-none rounded-xl border border-dashed border-stone-300 p-3 text-xs font-medium text-stone-500" style={{ left: `${area.position.x}%`, top: `${area.position.y}%`, width: `${area.size.width}%`, height: `${area.size.height}%`, backgroundColor: area.color }}><span>{area.name}</span><button data-resize="true" onPointerDown={(event) => resizeAreaFrom(area, event)} className="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize rounded-tl bg-stone-400/60" aria-label={`Cambiar tamaño de ${area.name}`} /></div>)}{floor.tables.map((table) => <div key={table.id} className="absolute z-10 -translate-x-1/2 -translate-y-1/2" style={{ left: `${table.position.x}%`, top: `${table.position.y}%` }}><button onPointerDown={(event) => moveTableFrom(table, event)} className={`flex touch-none flex-col items-center justify-center border-2 border-brand-primary bg-white text-xs font-semibold text-brand-primary shadow-md hover:shadow-lg ${tableStyles[table.shape]}`}><span>{table.label}</span><span className="text-[10px] font-normal text-gray-500">{table.capacity} pers.</span></button><button onClick={() => dispatch(removeTable({ restaurantId, floorId: floor.id, tableId: table.id }))} className="absolute -right-2 -top-2 z-20 rounded-full border border-red-100 bg-white p-0.5 text-red-500 shadow-sm hover:bg-red-50" aria-label={`Eliminar mesa ${table.label}`}><X className="h-3 w-3" /></button></div>)}</div></section>;
+function Empty({ onCreate }: { onCreate: () => void }) {
+  return (
+    <div className="flex min-h-[430px] flex-col items-center justify-center rounded-2xl border border-dashed border-gray-300 bg-white p-8 text-center">
+      <div className="rounded-2xl bg-brand-secondary p-5">
+        <Building2 className="h-10 w-10 text-brand-primary" />
+      </div>
+      <h2 className="mt-5 font-serif text-3xl">Tu operación empieza aquí</h2>
+      <p className="mt-2 max-w-md text-sm leading-relaxed text-gray-500">
+        Crea un restaurante para organizar sus pisos, configurar empleados y gestionar reservaciones.
+      </p>
+      <button
+        onClick={onCreate}
+        className="mt-6 inline-flex items-center gap-2 rounded-xl bg-brand-primary px-5 py-3 text-sm font-medium text-white shadow-sm hover:bg-black transition-colors"
+      >
+        <Plus className="h-4 w-4" /> Crear restaurante
+      </button>
+    </div>
+  );
 }
-function Empty({ onCreate }: { onCreate: () => void }) { return <div className="flex min-h-[430px] flex-col items-center justify-center rounded-2xl border border-dashed border-gray-300 bg-white p-8 text-center"><div className="rounded-2xl bg-brand-secondary p-5"><Building2 className="h-10 w-10" /></div><h2 className="mt-5 font-serif text-3xl">Tu operación empieza aquí</h2><p className="mt-2 max-w-md text-sm leading-relaxed text-gray-500">Crea un restaurante, organiza sus pisos y coloca las mesas como se distribuyen en tu local.</p><button onClick={onCreate} className="mt-6 inline-flex items-center gap-2 rounded-xl bg-brand-primary px-5 py-3 text-sm font-medium text-white"><Plus className="h-4 w-4" /> Crear restaurante</button></div>; }

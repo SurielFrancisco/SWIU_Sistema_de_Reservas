@@ -102,10 +102,21 @@ const adminSlice = createSlice({
       const floor = getRestaurant(state, action.payload.restaurantId)?.layout.floors.find((item) => item.id === action.payload.floorId);
       if (floor) floor.tables = floor.tables.filter((table) => table.id !== action.payload.tableId);
     },
-    moveTable: (state, action: PayloadAction<{ restaurantId: string; floorId: string; tableId: string; position: TableInfo['position'] }>) => {
+    moveTable: (state, action: PayloadAction<{
+      restaurantId: string;
+      floorId: string;
+      tableId: string;
+      position: TableInfo['position'];
+      areaId?: string;
+      area?: string;
+    }>) => {
       const floor = getRestaurant(state, action.payload.restaurantId)?.layout.floors.find((item) => item.id === action.payload.floorId);
       const table = floor?.tables.find((item) => item.id === action.payload.tableId);
-      if (table) table.position = action.payload.position;
+      if (table) {
+        table.position = action.payload.position;
+        if (action.payload.areaId) table.areaId = action.payload.areaId;
+        if (action.payload.area) table.area = action.payload.area;
+      }
     },
     setTableStatus: (state, action: PayloadAction<{ restaurantId: string; floorId: string; tableId: string; status: TableInfo['status'] }>) => {
       const floor = getRestaurant(state, action.payload.restaurantId)?.layout.floors.find((item) => item.id === action.payload.floorId);
