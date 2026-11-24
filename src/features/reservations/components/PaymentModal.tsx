@@ -1,69 +1,175 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeft, CreditCard, LockKeyhole, ShieldCheck, X } from 'lucide-react';
+import { CheckCircle2, CreditCard, Loader2, Lock, X } from 'lucide-react';
 
 interface PaymentModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onComplete: (wasPaid: boolean) => void;
+  /** Se llama después de que el pago simulado fue aprobado. */
+  onComplete: () => void;
   restaurantName: string;
-  deposit: number;
-  paymentLabel?: string;
-  requiredPayment?: boolean;
+  amount: number;
+  concept: string;
 }
+
+type Brand = 'visa' | 'mastercard' | 'amex' | null;
+
+function detectBrand(digits: string): Brand {
+  if (/^4/.test(digits)) return 'visa';
+  if (/^(5[1-5]|2[2-7])/.test(digits)) return 'mastercard';
+  if (/^3[47]/.test(digits)) return 'amex';
+  return null;
+}
+
+function luhnValid(digits: string) {
+  let sum = 0;
+  let alt = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let n = Number(digits[i]);
+    if (alt) {
+      n *= 2;
+      if (n > 9) n -= 9;
+    }
+    sum += n;
+    alt = !alt;
+  }
+  return sum % 10 === 0;
+}
+
+export function VisaLogo({ className = 'h-5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 48 16" className={className} role="img" aria-label="Visa">
+      <text x="0" y="14" fontFamily="Arial, Helvetica, sans-serif" fontWeight="900" fontStyle="italic" fontSize="17" fill="#1A1F71" letterSpacing="-0.5">VISA</text>
+    </svg>
+  );
+}
+
+export function MastercardLogo({ className = 'h-6' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 32 20" className={className} role="img" aria-label="Mastercard">
+      <circle cx="11" cy="10" r="9" fill="#EB001B" />
+      <circle cx="21" cy="10" r="9" fill="#F79E1B" />
+      <path d="M16 3.1a9 9 0 0 1 0 13.8 9 9 0 0 1 0-13.8Z" fill="#FF5F00" />
+    </svg>
+  );
+}
+
+export function AmexLogo({ className = 'h-5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 40 20" className={className} role="img" aria-label="American Express">
+      <rect width="40" height="20" rx="3" fill="#2E77BC" />
+      <text x="20" y="13.5" textAnchor="middle" fontFamily="Arial, Helvetica, sans-serif" fontWeight="800" fontSize="9" fill="#fff">AMEX</text>
+    </svg>
+  );
+}
+
+function BrandBadge({ brand }: { brand: Brand }) {
+  if (brand === 'visa') return <VisaLogo />;
+  if (brand === 'mastercard') return <MastercardLogo />;
+  if (brand === 'amex') return <AmexLogo />;
+  return <CreditCard className="h-5 w-5 text-gray-400" />;
+}
+
+const formatMoney = (value: number) =>
+  new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(value);
+
+const inputClass =
+  'w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none transition focus:border-[#635bff] focus:ring-2 focus:ring-[#635bff]/20';
 
 export default function PaymentModal({
   isOpen,
   onClose,
   onComplete,
   restaurantName,
-  deposit,
-  paymentLabel = 'Anticipo opcional',
-  requiredPayment = false,
+  amount,
+  concept,
 }: PaymentModalProps) {
-  const [step, setStep] = useState<'offer' | 'card'>('offer');
-  const [isProcessing, setIsProcessing] = useState(false);
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const isProcessingRef = useRef(false);
+  const [name, setName] = useState('');
+  const [number, setNumber] = useState('');
+  const [expiry, setExpiry] = useState('');
+  const [cvc, setCvc] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [status, setStatus] = useState<'form' | 'processing' | 'success'>('form');
+  const processingRef = useRef(false);
+  const timers = useRef<number[]>([]);
 
-  const closePayment = useCallback(() => {
-    setStep('offer');
-    setIsProcessing(false);
-    isProcessingRef.current = false;
-    onClose();
-  }, [onClose]);
+  const digits = number.replace(/\s/g, '');
+  const brand = detectBrand(digits);
 
   useEffect(() => {
     if (!isOpen) return;
-    previousFocusRef.current = document.activeElement as HTMLElement | null;
-    closeButtonRef.current?.focus();
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !isProcessingRef.current) closePayment();
+    setName('');
+    setNumber('');
+    setExpiry('');
+    setCvc('');
+    setErrors({});
+    setStatus('form');
+    processingRef.current = false;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !processingRef.current) onClose();
     };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      previousFocusRef.current?.focus();
-    };
-  }, [isOpen, closePayment]);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
-  const completePayment = (wasPaid: boolean) => {
-    setStep('offer');
-    setIsProcessing(false);
-    isProcessingRef.current = false;
-    onComplete(wasPaid);
+  useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
+
+  const handleNumber = (value: string) => {
+    const raw = value.replace(/\D/g, '').slice(0, brand === 'amex' ? 15 : 16);
+    const groups = detectBrand(raw) === 'amex' ? [4, 6, 5] : [4, 4, 4, 4];
+    const parts: string[] = [];
+    let i = 0;
+    for (const g of groups) {
+      if (raw.length > i) parts.push(raw.slice(i, i + g));
+      i += g;
+    }
+    setNumber(parts.join(' '));
   };
 
-  const handlePayment = (event: FormEvent<HTMLFormElement>) => {
+  const handleExpiry = (value: string) => {
+    const raw = value.replace(/\D/g, '').slice(0, 4);
+    setExpiry(raw.length > 2 ? `${raw.slice(0, 2)}/${raw.slice(2)}` : raw);
+  };
+
+  const validate = () => {
+    const next: Record<string, string> = {};
+    if (name.trim().split(/\s+/).length < 2) next.name = 'Escribe el nombre como aparece en la tarjeta.';
+    const expectedLength = brand === 'amex' ? 15 : 16;
+    if (digits.length !== expectedLength || !luhnValid(digits)) next.number = 'El número de tarjeta no es válido.';
+    const match = /^(\d{2})\/(\d{2})$/.exec(expiry);
+    if (!match) {
+      next.expiry = 'Usa el formato MM/AA.';
+    } else {
+      const month = Number(match[1]);
+      const year = 2000 + Number(match[2]);
+      const now = new Date();
+      if (month < 1 || month > 12) next.expiry = 'Mes inválido.';
+      else if (year < now.getFullYear() || (year === now.getFullYear() && month < now.getMonth() + 1)) next.expiry = 'La tarjeta está vencida.';
+    }
+    if (cvc.length !== (brand === 'amex' ? 4 : 3)) next.cvc = 'Código inválido.';
+    setErrors(next);
+    return Object.keys(next).length === 0;
+  };
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setIsProcessing(true);
-    isProcessingRef.current = true;
-    window.setTimeout(() => {
-      setIsProcessing(false);
-      completePayment(true);
-    }, 1100);
+    if (status !== 'form' || !validate()) return;
+    setStatus('processing');
+    processingRef.current = true;
+    timers.current.push(
+      window.setTimeout(() => {
+        setStatus('success');
+        timers.current.push(
+          window.setTimeout(() => {
+            processingRef.current = false;
+            onComplete();
+          }, 1200),
+        );
+      }, 1800),
+    );
   };
+
+  const busy = status !== 'form';
 
   return (
     <AnimatePresence>
@@ -73,115 +179,147 @@ export default function PaymentModal({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={isProcessing ? undefined : closePayment}
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            onClick={busy ? undefined : onClose}
+            className="absolute inset-0 bg-black/50 backdrop-blur-sm"
           />
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 16 }}
-            transition={{ type: 'spring', stiffness: 320, damping: 28 }}
             role="dialog"
             aria-modal="true"
             aria-labelledby="payment-title"
-            className="relative w-full max-w-md overflow-hidden rounded-[2rem] bg-white p-7 shadow-2xl sm:p-9"
+            initial={{ opacity: 0, scale: 0.97, y: 16 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: 16 }}
+            className="relative grid max-h-[94dvh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white text-gray-900 shadow-2xl md:grid-cols-5"
           >
-            <button
-              type="button"
-              ref={closeButtonRef}
-              onClick={closePayment}
-              disabled={isProcessing}
-              aria-label="Cerrar pago"
-              className="absolute right-5 top-5 rounded-full p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-brand-primary disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <X className="h-5 w-5" />
-            </button>
-
-            {step === 'offer' ? (
-              <>
-                <div className="mb-6 flex h-14 w-14 items-center justify-center rounded-full border border-gray-200 bg-brand-secondary">
-                  <CreditCard className="h-6 w-6 text-brand-primary" />
-                </div>
-                <p className="mb-3 text-xs font-semibold tracking-[0.16em] text-gray-500">{requiredPayment ? 'PAGO REQUERIDO' : 'OPCIONAL EN ESTE RESTAURANTE'}</p>
-                <h2 id="payment-title" className="font-serif text-3xl font-medium tracking-tight text-brand-primary">
-                  Añade un anticipo
-                </h2>
-                <p className="mt-4 leading-relaxed text-gray-500">
-                  {requiredPayment ? `Para confirmar tu modalidad de reserva en ${restaurantName} debes completar este pago simulado.` : `En ${restaurantName} puedes dejar un anticipo para tu reserva. Se descontará de tu consumo al visitarnos.`}
-                </p>
-                <div className="mt-6 flex items-center justify-between rounded-2xl border border-gray-200 bg-brand-secondary/60 p-4">
-                  <span className="text-sm font-medium text-gray-600">{paymentLabel}</span>
-                  <span className="font-serif text-2xl font-medium text-brand-primary">${deposit} MXN</span>
-                </div>
-                <div className="mt-7 flex flex-col gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setStep('card')}
-                    className="flex w-full items-center justify-center gap-2 rounded-full bg-brand-primary px-5 py-3.5 text-sm font-medium text-white shadow-lg shadow-gray-300/40 transition-all hover:-translate-y-0.5 hover:bg-brand-primary/90"
-                  >
-                    {requiredPayment ? 'Continuar al pago' : 'Pagar anticipo'}
-                    <CreditCard className="h-4 w-4" />
-                  </button>
-                  {!requiredPayment && <button
-                    type="button"
-                    onClick={() => completePayment(false)}
-                    className="rounded-full px-5 py-3 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-brand-primary"
-                  >
-                    Reservar sin anticipo
-                  </button>}
-                </div>
-              </>
-            ) : (
-              <form onSubmit={handlePayment}>
-                <button
-                  type="button"
-                  onClick={() => setStep('offer')}
-                  disabled={isProcessing}
-                  className="mb-6 inline-flex items-center gap-1.5 text-sm font-medium text-gray-500 transition-colors hover:text-brand-primary disabled:opacity-50"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  Volver
-                </button>
-                <p className="mb-3 text-xs font-semibold tracking-[0.16em] text-gray-500">PAGO SEGURO · SIMULACIÓN</p>
-                <h2 id="payment-title" className="font-serif text-3xl font-medium tracking-tight text-brand-primary">
-                  Datos de pago
-                </h2>
-                <p className="mt-3 text-sm leading-relaxed text-gray-500">
-                  No se realizará ningún cargo real. Esta pantalla simula la pasarela de pago.
-                </p>
-
-                <div className="mt-6 space-y-4">
-                  <label className="block">
-                    <span className="mb-2 block text-sm font-medium text-brand-primary">Número de tarjeta</span>
-                    <span className="flex h-14 items-center gap-3 rounded-2xl border border-gray-200 bg-white px-4 py-3 transition-all focus-within:border-gray-400 focus-within:ring-4 focus-within:ring-gray-100">
-                      <CreditCard className="h-5 w-5 shrink-0 text-gray-400" />
-                      <input required inputMode="numeric" autoComplete="cc-number" placeholder="1234 1234 1234 1234" className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-gray-400" />
-                    </span>
-                  </label>
-                  <div className="grid grid-cols-2 gap-4">
-                    <label className="block">
-                      <span className="mb-2 block text-sm font-medium text-brand-primary">Vencimiento</span>
-                      <input required inputMode="numeric" autoComplete="cc-exp" placeholder="MM / AA" className="h-14 w-full rounded-2xl border border-gray-200 bg-white px-4 py-3 outline-none transition-all placeholder:text-gray-400 focus:border-gray-400 focus:ring-4 focus:ring-gray-100" />
-                    </label>
-                    <label className="block">
-                      <span className="mb-2 block text-sm font-medium text-brand-primary">CVV</span>
-                      <input required inputMode="numeric" autoComplete="cc-csc" placeholder="123" className="h-14 w-full rounded-2xl border border-gray-200 bg-white px-4 py-3 outline-none transition-all placeholder:text-gray-400 focus:border-gray-400 focus:ring-4 focus:ring-gray-100" />
-                    </label>
+            {/* Resumen */}
+            <aside className="flex flex-col justify-between bg-[#f6f9fc] p-6 md:col-span-2 md:p-8">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">Pagar a</p>
+                <p className="mt-1 font-serif text-xl text-gray-900">{restaurantName}</p>
+                <p className="mt-6 text-3xl font-semibold tracking-tight text-gray-900">{formatMoney(amount)}</p>
+                <p className="mt-1 text-xs text-gray-500">MXN · IVA incluido</p>
+                <div className="mt-6 space-y-2 border-t border-gray-200 pt-4 text-sm">
+                  <div className="flex justify-between gap-3 text-gray-600">
+                    <span>{concept}</span>
+                    <span className="shrink-0 font-medium text-gray-900">{formatMoney(amount)}</span>
+                  </div>
+                  <div className="flex justify-between border-t border-gray-200 pt-3 font-semibold">
+                    <span>Total a pagar</span>
+                    <span>{formatMoney(amount)}</span>
                   </div>
                 </div>
+              </div>
+            </aside>
 
-                <button type="submit" disabled={isProcessing} className="mt-7 flex w-full items-center justify-center gap-2 rounded-full bg-brand-primary px-5 py-3.5 text-sm font-medium text-white shadow-lg shadow-gray-300/40 transition-all hover:-translate-y-0.5 hover:bg-brand-primary/90 disabled:cursor-not-allowed disabled:opacity-70">
-                  {isProcessing ? (
-                    <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />Procesando…</>
-                  ) : (
-                    <><LockKeyhole className="h-4 w-4" />Pagar ${deposit} MXN</>
-                  )}
+            {/* Formulario */}
+            <div className="relative p-6 md:col-span-3 md:p-8">
+              {!busy && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Cerrar"
+                  className="absolute right-4 top-4 rounded-full p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+                >
+                  <X className="h-4 w-4" />
                 </button>
-                <p className="mt-4 flex items-center justify-center gap-1.5 text-center text-xs text-gray-400">
-                  <ShieldCheck className="h-3.5 w-3.5" /> Datos protegidos en esta simulación
-                </p>
-              </form>
-            )}
+              )}
+
+              {status === 'success' ? (
+                <div className="flex h-full min-h-[320px] flex-col items-center justify-center text-center">
+                  <CheckCircle2 className="h-14 w-14 text-emerald-500" />
+                  <h2 id="payment-title" className="mt-4 text-xl font-semibold">Pago aprobado</h2>
+                  <p className="mt-1 text-sm text-gray-500">Confirmando tu reservación…</p>
+                </div>
+              ) : (
+                <form onSubmit={handleSubmit} noValidate>
+                  <h2 id="payment-title" className="text-lg font-semibold">Pagar con tarjeta</h2>
+                  <div className="mt-2 flex items-center gap-2">
+                    <span className="flex h-7 items-center rounded border border-gray-200 bg-white px-2"><VisaLogo className="h-4" /></span>
+                    <span className="flex h-7 items-center rounded border border-gray-200 bg-white px-2"><MastercardLogo className="h-5" /></span>
+                    <span className="flex h-7 items-center rounded border border-gray-200 bg-white px-1.5"><AmexLogo className="h-4" /></span>
+                  </div>
+
+                  <div className="mt-5 space-y-4">
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-medium text-gray-600">Número de tarjeta</span>
+                      <div className="relative">
+                        <input
+                          inputMode="numeric"
+                          autoComplete="cc-number"
+                          placeholder="1234 1234 1234 1234"
+                          value={number}
+                          onChange={(e) => handleNumber(e.target.value)}
+                          disabled={busy}
+                          className={`${inputClass} pr-14`}
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2"><BrandBadge brand={brand} /></span>
+                      </div>
+                      {errors.number && <span className="mt-1 block text-xs text-red-600">{errors.number}</span>}
+                    </label>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium text-gray-600">Vencimiento</span>
+                        <input
+                          inputMode="numeric"
+                          autoComplete="cc-exp"
+                          placeholder="MM/AA"
+                          value={expiry}
+                          onChange={(e) => handleExpiry(e.target.value)}
+                          disabled={busy}
+                          className={inputClass}
+                        />
+                        {errors.expiry && <span className="mt-1 block text-xs text-red-600">{errors.expiry}</span>}
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium text-gray-600">CVC</span>
+                        <input
+                          inputMode="numeric"
+                          autoComplete="cc-csc"
+                          type="password"
+                          placeholder={brand === 'amex' ? '1234' : '123'}
+                          value={cvc}
+                          onChange={(e) => setCvc(e.target.value.replace(/\D/g, '').slice(0, brand === 'amex' ? 4 : 3))}
+                          disabled={busy}
+                          className={inputClass}
+                        />
+                        {errors.cvc && <span className="mt-1 block text-xs text-red-600">{errors.cvc}</span>}
+                      </label>
+                    </div>
+
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-medium text-gray-600">Nombre del titular</span>
+                      <input
+                        autoComplete="cc-name"
+                        placeholder="Como aparece en la tarjeta"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        disabled={busy}
+                        className={inputClass}
+                      />
+                      {errors.name && <span className="mt-1 block text-xs text-red-600">{errors.name}</span>}
+                    </label>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-[#635bff] text-sm font-semibold text-white transition hover:bg-[#5249e6] disabled:opacity-80"
+                  >
+                    {status === 'processing' ? (
+                      <><Loader2 className="h-4 w-4 animate-spin" /> Procesando pago…</>
+                    ) : (
+                      <><Lock className="h-4 w-4" /> Pagar {formatMoney(amount)}</>
+                    )}
+                  </button>
+
+                  <p className="mt-4 text-center text-[11px] leading-relaxed text-gray-500">
+                    <Lock className="mr-1 inline h-3 w-3" />
+                    Pago seguro con cifrado SSL de 256 bits. Los datos de tu tarjeta no se almacenan.
+                  </p>
+                </form>
+              )}
+            </div>
           </motion.div>
         </div>
       )}

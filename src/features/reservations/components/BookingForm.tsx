@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { Calendar, Clock, Users, Check, CheckCircle2, CreditCard } from "lucide-react";
+import { Calendar, Clock, Users, Check, CheckCircle2 } from "lucide-react";
 import { useLocation } from "react-router-dom";
-import { getPaymentOption, getRestaurantLayout } from "@/features/restaurants/repository";
+import { getRestaurantLayout } from "@/features/restaurants/repository";
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
 import { getLocalDate, getNextReservationSlot } from "@/lib/date";
 import { addReservation, selectTable, setDateTime, setDuration, setGuests, setReservationMethod, setReservationZone } from "../store/reservationsSlice";
 import { isTableReserved } from "../selectors";
 import LoginRequiredModal from "./LoginRequiredModal";
 import PaymentModal from "./PaymentModal";
+import ConfirmReservationModal from "./ConfirmReservationModal";
 import type { ReservationMethod, RestaurantLayout, RestaurantSchedule, TableInfo, Weekday } from '@/features/restaurants/types';
 import { ApiError } from '@/lib/api/client';
 import { createReservation, getAvailability } from '@/lib/api/reservations';
@@ -22,17 +23,14 @@ const TIME_OPTIONS = Array.from({ length: 48 }, (_, i) => {
   const label = `${hour12}:${minute} ${period}`;
   return { value, label };
 });
-const methodOptions: { value: ReservationMethod; label: string; paid: boolean; amount: number }[] = [
-  { value: 'automatic-free', label: 'Asignación automática de mesa', paid: false, amount: 0 },
-  { value: 'zone-free', label: 'Elección de zona', paid: false, amount: 0 },
-  { value: 'table-free', label: 'Elección gratuita de mesa', paid: false, amount: 0 },
-  { value: 'automatic-fixed-fee', label: 'Asignación automática con tarifa fija', paid: true, amount: 100 },
-  { value: 'table-fixed-fee', label: 'Selección de mesa con tarifa fija', paid: true, amount: 100 },
-  { value: 'per-person-fee', label: 'Tarifa por persona', paid: true, amount: 75 },
-  { value: 'zone-table-fee', label: 'Tarifa por zona o mesa', paid: true, amount: 150 },
-  { value: 'table-deposit', label: 'Selección de mesa con depósito anticipado', paid: true, amount: 200 },
-  { value: 'refundable-guarantee', label: 'Reservación con garantía reembolsable', paid: true, amount: 200 },
-  { value: 'members-only', label: 'Selección exclusiva para miembros', paid: true, amount: 200 },
+const methodOptions: { value: ReservationMethod; label: string }[] = [
+  { value: 'automatic-free', label: 'Asignación automática de mesa' },
+  { value: 'zone-free', label: 'Elección de zona' },
+  { value: 'table-free', label: 'Elección de mesa' },
+  { value: 'automatic-fixed-fee', label: 'Asignación automática · $200 MXN' },
+  { value: 'per-person-fee', label: 'Tarifa por persona · $75 MXN c/u' },
+  { value: 'table-fixed-fee', label: 'Elección de mesa · $250 MXN' },
+  { value: 'table-per-person-fee', label: 'Elección de mesa · $90 MXN c/u' },
 ];
 const weekdayByNumber: Weekday[] = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const defaultSchedule: RestaurantSchedule = {
@@ -44,10 +42,18 @@ const defaultSchedule: RestaurantSchedule = {
 
 export default function BookingForm({
   restaurantId,
+  restaurantName,
   layout: suppliedLayout,
+  schedule: suppliedSchedule,
+  onAvailabilityChecked,
+  onReservationCreated,
 }: {
   restaurantId?: string;
+  restaurantName?: string;
   layout?: RestaurantLayout;
+  schedule?: RestaurantSchedule;
+  onAvailabilityChecked?: (tableIds: string[] | null) => void;
+  onReservationCreated?: () => void;
 }) {
   const dispatch = useAppDispatch();
   const draft = useAppSelector((state) => state.reservations.draft);
@@ -55,24 +61,49 @@ export default function BookingForm({
   const managedRestaurant = useAppSelector((state) => state.admin.restaurants.find((restaurant) => restaurant.id === restaurantId));
   const reservations = useAppSelector((state) => state.reservations.reservations);
   const location = useLocation();
-  const paymentOption = getPaymentOption(restaurantId);
-  const schedule = managedRestaurant?.schedule ?? defaultSchedule;
+  const schedule = suppliedSchedule ?? managedRestaurant?.schedule ?? defaultSchedule;
   const configuredMethods = managedRestaurant?.reservationMethods ?? ['automatic-free', 'table-free'];
   const [serverMethods, setServerMethods] = useState<ReservationMethod[] | null>(null);
+  const [fixedMethodPrice, setFixedMethodPrice] = useState<number | null>(null);
+  const [personMethodPrice, setPersonMethodPrice] = useState<number | null>(null);
+  const [tableFixedPrice, setTableFixedPrice] = useState<number | null>(null);
+  const [tablePersonPrice, setTablePersonPrice] = useState<number | null>(null);
   const [serverAvailableTableIds, setServerAvailableTableIds] = useState<string[] | null>(null);
+  const [isCheckingAvailability, setIsCheckingAvailability] = useState(false);
+  const [availabilityMessage, setAvailabilityMessage] = useState<string | null>(null);
   const availableMethods = methodOptions.filter((method) =>
     (serverMethods ?? configuredMethods).includes(method.value),
-  );
+  ).map((method) => {
+    if (method.value === 'automatic-fixed-fee') {
+      return { ...method, label: `Asignación automática · $${fixedMethodPrice ?? 200} MXN` };
+    }
+    if (method.value === 'per-person-fee') {
+      return { ...method, label: `Tarifa por persona · $${personMethodPrice ?? 75} MXN c/u` };
+    }
+    if (method.value === 'table-fixed-fee') {
+      return { ...method, label: `Elección de mesa · $${tableFixedPrice ?? 250} MXN` };
+    }
+    if (method.value === 'table-per-person-fee') {
+      return { ...method, label: `Elección de mesa · $${tablePersonPrice ?? 90} MXN c/u` };
+    }
+    return method;
+  });
   const reservationMethod = availableMethods.some((method) => method.value === draft.reservationMethod)
     ? draft.reservationMethod
     : availableMethods[0]?.value ?? 'table-free';
-  const selectedMethod = methodOptions.find((method) => method.value === reservationMethod) ?? methodOptions[2];
   const automaticMethods: ReservationMethod[] = ['automatic-free', 'automatic-fixed-fee', 'per-person-fee'];
   const isAutomaticAssignment = automaticMethods.includes(reservationMethod);
+  const isPaidMethod = ['automatic-fixed-fee', 'per-person-fee', 'table-fixed-fee', 'table-per-person-fee'].includes(reservationMethod);
+  const paymentAmount =
+    reservationMethod === 'automatic-fixed-fee' ? fixedMethodPrice ?? 200
+      : reservationMethod === 'table-fixed-fee' ? tableFixedPrice ?? 250
+        : reservationMethod === 'per-person-fee' ? (personMethodPrice ?? 75) * draft.guests
+          : reservationMethod === 'table-per-person-fee' ? (tablePersonPrice ?? 90) * draft.guests
+            : 0;
+  const paymentConcept = reservationMethod.endsWith('per-person-fee')
+    ? `Reservación · ${draft.guests} ${draft.guests === 1 ? 'persona' : 'personas'}`
+    : 'Reservación · tarifa fija';
   const isZoneAssignment = reservationMethod === 'zone-free';
-  const reservationAmount = selectedMethod.value === 'per-person-fee'
-    ? selectedMethod.amount * draft.guests
-    : selectedMethod.amount;
 
   // Find the selected table across all floors of the current restaurant
   const layout = suppliedLayout ?? getRestaurantLayout(restaurantId);
@@ -92,7 +123,7 @@ export default function BookingForm({
     () =>
       activeFloor?.tables
         .filter((table) =>
-          table.status === 'available' &&
+          (table.status === 'available' || (table.status === 'reserved' && serverAvailableTableIds !== null)) &&
           (serverAvailableTableIds === null || serverAvailableTableIds.includes(table.id)) &&
           table.capacity >= draft.guests &&
           !isTableReserved(reservations, {
@@ -116,26 +147,57 @@ export default function BookingForm({
           AUTO_FREE: 'automatic-free',
           ZONE_FREE: 'zone-free',
           TABLE_FREE: 'table-free',
+          AUTO_FIXED: 'automatic-fixed-fee',
+          PER_PERSON: 'per-person-fee',
+          TABLE_FIXED: 'table-fixed-fee',
+          TABLE_PER_PERSON: 'table-per-person-fee',
         };
         setServerMethods(modalidades.filter((item) => item.activa).map((item) => codeMap[item.codigo]).filter(Boolean));
+        const fixed = modalidades.find((item) => item.codigo === 'AUTO_FIXED');
+        const person = modalidades.find((item) => item.codigo === 'PER_PERSON');
+        if (typeof fixed?.importe === 'number') setFixedMethodPrice(fixed.importe);
+        if (typeof person?.importe === 'number') setPersonMethodPrice(person.importe);
+        const tableFixed = modalidades.find((item) => item.codigo === 'TABLE_FIXED');
+        const tablePerson = modalidades.find((item) => item.codigo === 'TABLE_PER_PERSON');
+        if (typeof tableFixed?.importe === 'number') setTableFixedPrice(tableFixed.importe);
+        if (typeof tablePerson?.importe === 'number') setTablePersonPrice(tablePerson.importe);
       })
       .catch(() => setServerMethods(null));
   }, [auth.token, restaurantId]);
 
   useEffect(() => {
     if (!auth.token || !restaurantId || !draft.date || !draft.time) return;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
+      setIsCheckingAvailability(true);
+      setAvailabilityMessage(null);
       getAvailability(auth.token, restaurantId, {
         date: draft.date,
         time: draft.time,
         duration: draft.durationMinutes,
         guests: draft.guests,
-      })
-        .then(({ mesas }) => setServerAvailableTableIds(mesas.map((mesa) => mesa.id)))
-        .catch(() => setServerAvailableTableIds(null));
+      }, controller.signal)
+        .then(({ disponible, mesas, motivo }) => {
+          const ids = mesas.map((mesa) => mesa.id);
+          setServerAvailableTableIds(ids);
+          onAvailabilityChecked?.(ids);
+          setAvailabilityMessage(disponible ? null : motivo ?? 'No hay mesas disponibles para estos criterios.');
+        })
+        .catch((error) => {
+          if (error instanceof DOMException && error.name === 'AbortError') return;
+          setServerAvailableTableIds(null);
+          onAvailabilityChecked?.(null);
+          setAvailabilityMessage(error instanceof ApiError ? error.message : 'No se pudo comprobar la disponibilidad.');
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setIsCheckingAvailability(false);
+        });
     }, 250);
-    return () => window.clearTimeout(timer);
-  }, [auth.token, draft.date, draft.time, draft.durationMinutes, draft.guests, restaurantId]);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [auth.token, draft.date, draft.time, draft.durationMinutes, draft.guests, onAvailabilityChecked, restaurantId]);
 
   const today = getLocalDate();
   const nextSlot = getNextReservationSlot();
@@ -151,9 +213,9 @@ export default function BookingForm({
   const reservationTimes = TIME_OPTIONS.filter((time) => !daySchedule || (time.value >= daySchedule.open && time.value <= daySchedule.close));
 
   const [showLoginPrompt, setShowLoginPrompt] = useState(false);
-  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [showPayment, setShowPayment] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [confirmedTable, setConfirmedTable] = useState<string | null>(null);
-  const [paymentConfirmed, setPaymentConfirmed] = useState(false);
   const [reservationError, setReservationError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -227,10 +289,9 @@ export default function BookingForm({
     );
   };
 
-  const completeReservation = async (wasPaid: boolean) => {
+  const completeReservation = async () => {
     if (isReservationInPast()) {
       setReservationError('La fecha y hora seleccionadas ya pasaron. Elige un horario posterior.');
-      setShowPaymentModal(false);
       return;
     }
 
@@ -240,7 +301,6 @@ export default function BookingForm({
 
     if (!selectedTableIsAvailable) {
       setReservationError('La mesa seleccionada ya no está disponible para estos criterios.');
-      setShowPaymentModal(false);
       return;
     }
 
@@ -259,7 +319,7 @@ export default function BookingForm({
           duracion: draft.durationMinutes,
           personas: draft.guests,
           areaId: reservationMethod === 'zone-free' ? selectedTableInfo.areaId : undefined,
-          mesaId: reservationMethod === 'table-free' ? draft.selectedTableId : undefined,
+          mesaId: ['table-free', 'table-fixed-fee', 'table-per-person-fee'].includes(reservationMethod) ? draft.selectedTableId : undefined,
         });
         const saved = reserva.mesas[0];
         dispatch(addReservation({
@@ -277,13 +337,12 @@ export default function BookingForm({
           reservationMethod,
         }));
         setConfirmedTable(saved?.mesa?.etiqueta ?? selectedTableInfo.label);
-        setPaymentConfirmed(wasPaid);
         dispatch(selectTable(null));
+        onReservationCreated?.();
       } catch (error) {
         setReservationError(error instanceof ApiError ? error.message : 'No se pudo crear la reserva.');
       }
     }
-    setShowPaymentModal(false);
   };
 
   const handleReserve = () => {
@@ -293,12 +352,20 @@ export default function BookingForm({
       return;
     }
 
-    if (selectedMethod.paid || paymentOption) {
-      setShowPaymentModal(true);
+    if (isReservationInPast()) {
+      setReservationError('La fecha y hora seleccionadas ya pasaron. Elige un horario posterior.');
       return;
     }
-
-    completeReservation(false);
+    if (!selectedTableInfo || !selectableTables.some((table) => table.id === selectedTableInfo?.id)) {
+      setReservationError(
+        isAutomaticAssignment || isZoneAssignment
+          ? 'No hay mesa disponible para estos criterios.'
+          : 'Selecciona una mesa disponible en el plano.',
+      );
+      return;
+    }
+    if (isPaidMethod) setShowPayment(true);
+    else setShowConfirm(true);
   };
 
   return (
@@ -333,9 +400,9 @@ export default function BookingForm({
               style={{
                 backgroundImage: `url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e")`,
                 backgroundRepeat: 'no-repeat',
-                backgroundPosition: 'right 0.5rem center',
+                backgroundPosition: 'right 1rem center',
                 backgroundSize: '1em 1em',
-                paddingRight: '2.5rem'
+                paddingRight: '2.75rem'
               }}
             >
               {reservationTimes.map((time) => {
@@ -373,11 +440,17 @@ export default function BookingForm({
           </div>
 
           <div className="mb-8 space-y-2">
-            <label htmlFor="booking-method" className="flex items-center gap-1.5 text-sm font-medium text-gray-500"><CreditCard className="h-4 w-4" /> Tipo de reserva</label>
+            <label htmlFor="booking-method" className="flex items-center gap-1.5 text-sm font-medium text-gray-500"><Check className="h-4 w-4" /> Tipo de reserva</label>
             <select id="booking-method" value={reservationMethod} onChange={(event) => handleMethodChange(event.target.value as ReservationMethod)} className="w-full rounded-lg border border-border bg-brand-secondary p-2.5 text-sm font-medium text-brand-primary outline-none focus:ring-1 focus:ring-brand-primary/20">
-              {availableMethods.map((method) => <option key={method.value} value={method.value}>{method.label}{method.paid ? ` · desde $${method.amount} MXN` : ' · sin costo'}</option>)}
+              {availableMethods.map((method) => {
+                const paid = ['automatic-fixed-fee', 'per-person-fee', 'table-fixed-fee', 'table-per-person-fee'].includes(method.value);
+                return (
+                  <option key={method.value} value={method.value}>
+                    {method.label} · {paid ? 'con costo' : 'sin costo'}
+                  </option>
+                );
+              })}
             </select>
-            {selectedMethod.paid && <p className="text-xs text-gray-500">Al confirmar se abrirá la pasarela de pago simulada para completar esta modalidad.</p>}
           </div>
           <div className="space-y-2">
             <label htmlFor="booking-duration" className="text-sm font-medium flex items-center gap-1.5 text-gray-500">
@@ -439,7 +512,7 @@ export default function BookingForm({
             <div>
               <p className="font-medium">Reserva confirmada</p>
               <p className="mt-0.5 text-emerald-800">
-                La mesa {confirmedTable} ya aparece en tus reservas{paymentConfirmed ? ' y tu anticipo quedó registrado.' : '.'}
+                La mesa {confirmedTable} ya aparece en tus reservas.
               </p>
             </div>
           </div>
@@ -451,11 +524,20 @@ export default function BookingForm({
           </div>
         )}
 
+        {isCheckingAvailability && (
+          <p role="status" className="mb-4 text-center text-xs text-gray-500">Comprobando disponibilidad…</p>
+        )}
+        {availabilityMessage && !isCheckingAvailability && (
+          <div role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+            {availabilityMessage}
+          </div>
+        )}
+
         {/* Submit */}
         <div className="mt-auto pt-4 flex flex-col gap-3">
           <button
             type="button"
-            disabled={!selectedTableInfo || isClosedDay || reservationTimes.length === 0}
+            disabled={!selectedTableInfo || isClosedDay || reservationTimes.length === 0 || isCheckingAvailability || Boolean(availabilityMessage)}
             onClick={handleReserve}
             className="w-full bg-brand-primary text-white py-3.5 rounded-xl font-medium text-sm hover:bg-black transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
           >
@@ -471,22 +553,38 @@ export default function BookingForm({
         </div>
       </form>
 
+      <PaymentModal
+        isOpen={showPayment}
+        onClose={() => setShowPayment(false)}
+        onComplete={() => {
+          setShowPayment(false);
+          completeReservation();
+        }}
+        restaurantName={restaurantName ?? managedRestaurant?.name ?? 'Restaurante'}
+        amount={paymentAmount}
+        concept={paymentConcept}
+      />
+
+      <ConfirmReservationModal
+        isOpen={showConfirm}
+        onClose={() => setShowConfirm(false)}
+        onConfirm={async () => {
+          await completeReservation();
+          setShowConfirm(false);
+        }}
+        restaurantName={restaurantName ?? managedRestaurant?.name ?? 'Restaurante'}
+        date={draft.date}
+        time={draft.time}
+        guests={draft.guests}
+        tableLabel={selectedTableInfo?.label}
+        methodLabel={availableMethods.find((m) => m.value === reservationMethod)?.label ?? ''}
+      />
+
       <LoginRequiredModal
         isOpen={showLoginPrompt}
         onClose={() => setShowLoginPrompt(false)}
         returnTo={location.pathname}
       />
-      {(paymentOption || selectedMethod.paid) && (
-        <PaymentModal
-          isOpen={showPaymentModal}
-          onClose={() => setShowPaymentModal(false)}
-          onComplete={completeReservation}
-          restaurantName={paymentOption?.restaurantName ?? managedRestaurant?.name ?? 'este restaurante'}
-          deposit={selectedMethod.paid ? reservationAmount : paymentOption?.deposit ?? 0}
-          paymentLabel={selectedMethod.paid ? 'Pago de la reserva' : 'Anticipo opcional'}
-          requiredPayment={selectedMethod.paid}
-        />
-      )}
     </>
   );
 }

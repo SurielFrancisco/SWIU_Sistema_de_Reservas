@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import type { TableInfo } from '../types';
 import { useAppDispatch, useAppSelector } from '@/app/hooks';
 import { clsx, type ClassValue } from 'clsx';
@@ -16,9 +17,16 @@ interface TableProps {
   restaurantId: string;
   floorId: string;
   tableScale?: number;
+  availableTableIds?: string[] | null;
 }
 
-export default function Table({ table, restaurantId, floorId, tableScale = 1 }: TableProps) {
+export default function Table({
+  table,
+  restaurantId,
+  floorId,
+  tableScale = 1,
+  availableTableIds,
+}: TableProps) {
   const dispatch = useAppDispatch();
   const draft = useAppSelector((state) => state.reservations.draft);
   const reservations = useAppSelector((state) => state.reservations.reservations);
@@ -26,15 +34,33 @@ export default function Table({ table, restaurantId, floorId, tableScale = 1 }: 
   const isSelected = selectedTableId === table.id;
   const canSelectTable = !['automatic-free', 'automatic-fixed-fee', 'per-person-fee', 'zone-free'].includes(draft.reservationMethod ?? 'table-free');
   const hasCapacity = table.capacity >= draft.guests;
-  
-  const effectiveStatus = isTableReserved(reservations, {
+
+  const isServerAvailable = availableTableIds ? availableTableIds.includes(table.id) : true;
+  const isLocallyReserved = isTableReserved(reservations, {
     restaurantId,
     floorId,
     tableId: table.id,
     date: draft.date,
     time: draft.time,
     durationMinutes: draft.durationMinutes,
-  }) ? 'occupied' : table.status;
+  });
+
+  // Con disponibilidad del servidor (por horario), el estado global 'reserved' no aplica:
+  // una mesa reservada de 2 a 4 pm debe verse libre a las 4:30 pm.
+  const isReserved = !isServerAvailable || isLocallyReserved || (!availableTableIds && table.status === 'reserved');
+  const effectiveStatus = table.status === 'out-of-service'
+    ? 'out-of-service'
+    : table.status === 'occupied'
+    ? 'occupied'
+    : isReserved
+    ? 'reserved'
+    : 'available';
+
+  useEffect(() => {
+    if (isSelected && effectiveStatus !== 'available') {
+      dispatch(selectTable(null));
+    }
+  }, [dispatch, effectiveStatus, isSelected]);
 
   const handleSelect = () => {
     if (effectiveStatus === 'available' && canSelectTable && hasCapacity) {
@@ -53,15 +79,10 @@ export default function Table({ table, restaurantId, floorId, tableScale = 1 }: 
   }[table.shape];
 
   let statusClasses = '';
-  if (isSelected) {
-    statusClasses = 'bg-brand-primary border-brand-primary text-white shadow-lg z-20 scale-105';
-  } else {
+  if (effectiveStatus !== 'available') {
     switch (effectiveStatus) {
-      case 'available':
-        statusClasses = 'bg-white border-border text-brand-primary hover:border-brand-primary/50 hover:shadow-md cursor-pointer shadow-xs';
-        break;
       case 'occupied':
-        statusClasses = 'bg-brand-secondary border-border text-gray-400 cursor-not-allowed opacity-80';
+        statusClasses = 'bg-stone-100 border-stone-200 text-stone-400 cursor-not-allowed opacity-75';
         break;
       case 'reserved':
         statusClasses = 'bg-blue-50 border-blue-200 text-blue-800 cursor-not-allowed';
@@ -69,6 +90,10 @@ export default function Table({ table, restaurantId, floorId, tableScale = 1 }: 
       default:
         statusClasses = 'bg-red-50 border-red-200 text-red-500 cursor-not-allowed';
     }
+  } else if (isSelected) {
+    statusClasses = 'bg-brand-primary border-brand-primary text-white shadow-lg z-20 scale-105';
+  } else {
+    statusClasses = 'bg-white border-border text-brand-primary hover:border-brand-primary/50 hover:shadow-md cursor-pointer shadow-xs';
   }
 
   return (

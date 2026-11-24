@@ -15,8 +15,12 @@ export default function ReservationsList() {
   const cancelDialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  const upcomingReservations = reservations.filter(r => r.status === 'upcoming');
-  const pastOrCancelled = reservations.filter(r => r.status !== 'upcoming');
+  const upcomingReservations = reservations.filter(
+    (r) => r.status === 'upcoming' || r.status === 'checked_in' || r.status === 'pending_payment',
+  );
+  const pastOrCancelled = reservations.filter(
+    (r) => r.status === 'completed' || r.status === 'cancelled' || r.status === 'no_show',
+  );
 
   const handleCancel = (id: string) => {
     setReservationToCancel(id);
@@ -25,7 +29,11 @@ export default function ReservationsList() {
   const [cancelError, setCancelError] = useState<string | null>(null);
 
   const confirmCancel = async () => {
-    if (!reservationToCancel || !token) return;
+    if (!reservationToCancel) return;
+    if (!token) {
+      setCancelError('Inicia sesión con la cuenta que creó la reserva para poder cancelarla.');
+      return;
+    }
     try {
       await cancelReservationApi(token, reservationToCancel);
       dispatch(cancelReservation(reservationToCancel));
@@ -88,9 +96,19 @@ export default function ReservationsList() {
                         
                         <div className="flex justify-between items-start mb-4">
                           <div>
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wide uppercase text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full mb-3">
-                              <CheckCircle2 className="w-3 h-3" /> Confirmada
-                            </span>
+                            {res.status === 'checked_in' ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wide uppercase text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full mb-3">
+                                <CheckCircle2 className="w-3 h-3" /> En restaurante
+                              </span>
+                            ) : res.status === 'pending_payment' ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wide uppercase text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full mb-3">
+                                <Clock className="w-3 h-3" /> Pendiente de pago
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wide uppercase text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full mb-3">
+                                <CheckCircle2 className="w-3 h-3" /> Confirmada
+                              </span>
+                            )}
                             <h4 className="font-medium text-gray-900 text-lg">{res.date}</h4>
                             <div className="text-brand-primary font-bold text-xl mt-0.5">{res.time}</div>
                           </div>
@@ -121,12 +139,14 @@ export default function ReservationsList() {
                         </div>
 
                         <div className="flex gap-3">
-                          <button 
-                            onClick={() => handleCancel(res.id)}
-                            className="flex-1 py-3 px-4 rounded-xl font-medium text-sm text-white bg-red-600 hover:bg-red-700 transition-colors shadow-sm"
-                          >
-                            Cancelar Reserva
-                          </button>
+                          {(res.status === 'upcoming' || res.status === 'pending_payment') && (
+                            <button 
+                              onClick={() => handleCancel(res.id)}
+                              className="flex-1 py-3 px-4 rounded-xl font-medium text-sm text-white bg-red-600 hover:bg-red-700 transition-colors shadow-sm"
+                            >
+                              Cancelar Reserva
+                            </button>
+                          )}
                         </div>
                       </motion.div>
                     ))}
@@ -143,18 +163,28 @@ export default function ReservationsList() {
               {/* Historial / Canceladas */}
               {pastOrCancelled.length > 0 && (
                 <section className="pt-8 mt-8 border-t border-gray-200">
-                  <h3 className="text-xl font-medium text-gray-400 mb-6 flex items-center gap-2">
-                    <Clock className="w-5 h-5" />
-                    Historial y Canceladas
+                  <h3 className="text-xl font-medium text-gray-500 mb-6 flex items-center gap-2">
+                    <Clock className="w-5 h-5 text-gray-400" />
+                    Historial de Reservas
                   </h3>
-                  <div className="grid gap-6 opacity-60" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))' }}>
+                  <div className="grid gap-6 opacity-85" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))' }}>
                     {pastOrCancelled.map((res) => (
                       <div key={res.id} className="bg-gray-50 p-6 rounded-2xl border border-gray-200">
                         <div className="flex justify-between items-start mb-4">
                           <div>
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wide uppercase text-red-600 bg-red-50 px-2.5 py-1 rounded-full mb-3">
-                              <XCircle className="w-3 h-3" /> Cancelada
-                            </span>
+                            {res.status === 'completed' ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wide uppercase text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full mb-3">
+                                <CheckCircle2 className="w-3 h-3" /> Completada
+                              </span>
+                            ) : res.status === 'no_show' ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wide uppercase text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full mb-3">
+                                <AlertTriangle className="w-3 h-3" /> No asistió
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wide uppercase text-red-600 bg-red-50 px-2.5 py-1 rounded-full mb-3">
+                                <XCircle className="w-3 h-3" /> Cancelada
+                              </span>
+                            )}
                             <h4 className="font-medium text-gray-500">{res.date}</h4>
                             <div className="text-gray-400 font-medium mt-0.5">{res.time}</div>
                           </div>
@@ -192,7 +222,7 @@ export default function ReservationsList() {
               aria-modal="true"
               aria-labelledby="cancel-reservation-title"
               tabIndex={-1}
-              className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 md:p-8 text-center"
+              className="relative max-h-[92dvh] w-full max-w-md overflow-y-auto bg-white rounded-2xl shadow-2xl p-6 md:p-8 text-center"
             >
               <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
                 <AlertTriangle className="w-8 h-8 text-red-600" />
@@ -201,7 +231,7 @@ export default function ReservationsList() {
                 ¿Cancelar Reserva?
               </h2>
               <p className="text-gray-500 mb-8 text-sm">
-                Esta acción liberará la mesa y no podrá deshacerse. Tendrás que hacer una nueva reserva si cambias de opinión.
+                Esta acción liberará la mesa de forma definitiva.
               </p>
               
               <div className="flex gap-3">

@@ -47,7 +47,7 @@ export default function LoginRequiredModal({ isOpen, onClose, returnTo }: LoginR
             role="dialog"
             aria-modal="true"
             aria-labelledby="login-required-title"
-            className="relative w-full max-w-md overflow-hidden rounded-[2rem] bg-white p-7 shadow-2xl sm:p-9"
+            className="relative max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-[2rem] bg-white p-7 shadow-2xl sm:p-9"
           >
             <button
               type="button"

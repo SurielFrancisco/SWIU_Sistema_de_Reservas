@@ -10,6 +10,7 @@ import { ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 interface TableMapContainerProps {
   restaurantId?: string;
   layout?: RestaurantLayout;
+  availableTableIds?: string[] | null;
 }
 
 type ActivePointer = Point & { id: number };
@@ -24,7 +25,11 @@ function getTableScale(width: number) {
   return 1;
 }
 
-export default function TableMapContainer({ restaurantId, layout: suppliedLayout }: TableMapContainerProps) {
+export default function TableMapContainer({
+  restaurantId,
+  layout: suppliedLayout,
+  availableTableIds,
+}: TableMapContainerProps) {
   const dispatch = useAppDispatch();
   const layout = suppliedLayout ?? getRestaurantLayout(restaurantId);
 
@@ -228,7 +233,7 @@ export default function TableMapContainer({ restaurantId, layout: suppliedLayout
         className="w-full h-full flex-1 relative overflow-hidden bg-white/50 rounded-2xl border border-gray-100 shadow-inner flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
       >
         {/* Background Grid Pattern */}
-        <div className="absolute inset-0 opacity-50 pointer-events-none" style={{
+        <div className="absolute inset-0 opacity-50 pointer-events-none" data-plan="canvas" style={{
           backgroundImage: 'radial-gradient(#E5E5E5 1px, transparent 1px)',
           backgroundSize: '24px 24px'
         }}></div>
@@ -252,6 +257,7 @@ export default function TableMapContainer({ restaurantId, layout: suppliedLayout
               <div
                 key={area.id}
                 className="pointer-events-none absolute z-0 rounded-xl border border-dashed border-stone-300/80 p-2 sm:p-3 font-serif text-[10px] sm:text-xs font-medium text-stone-400"
+                data-plan="area"
                 style={{
                   left: `${area.position.x}%`,
                   top: `${area.position.y}%`,
@@ -267,7 +273,14 @@ export default function TableMapContainer({ restaurantId, layout: suppliedLayout
             {/* Mesas */}
             <div className="absolute inset-0 z-10">
               {activeFloor.tables.map(table => (
-                <Table key={table.id} table={table} restaurantId={restaurantId!} floorId={activeFloor.id} tableScale={tableScale} />
+                <Table
+                  key={table.id}
+                  table={table}
+                  restaurantId={restaurantId!}
+                  floorId={activeFloor.id}
+                  tableScale={tableScale}
+                  availableTableIds={availableTableIds}
+                />
               ))}
             </div>
 
