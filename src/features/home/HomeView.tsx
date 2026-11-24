@@ -1,51 +1,85 @@
-import { UtensilsCrossed, ArrowRight, Search, Star, MapPin, Calendar as CalendarIcon, X, Utensils, User } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Search, Calendar as CalendarIcon, X, Utensils, SlidersHorizontal } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { RESTAURANTS_LIST } from '../restaurants/repository';
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { useAppSelector } from '@/app/hooks';
 import { getPublicRestaurants, mapRestaurant } from '@/lib/api/restaurants';
+import type { Restaurant } from '@/features/restaurants/types';
+import UserMenu from '@/features/auth/components/UserMenu';
+import RestaurantCard from './components/RestaurantCard';
+import RestaurantCarousel from './components/RestaurantCarousel';
+import SelectField from './components/SelectField';
+import BrandLogo from '@/components/BrandLogo';
 
 const ReservationsList = lazy(() => import('../reservations/components/ReservationsList'));
 
-const containerVariants = {
-  hidden: { opacity: 0 },
-  show: {
-    opacity: 1,
-    transition: { staggerChildren: 0.15 }
-  }
-};
-
-const itemVariants = {
-  hidden: { opacity: 0, y: 30 },
-  show: { opacity: 1, y: 0, transition: { type: 'spring' as const, stiffness: 300, damping: 24 } }
-};
-
 export default function HomeView({ preview = false }: { preview?: boolean }) {
-  const navigate = useNavigate();
-  const [showReservations, setShowReservations] = useState(false);
-  const auth = useAppSelector((state) => state.auth);
-  const managedRestaurants = useAppSelector((state) => state.admin.restaurants.filter((restaurant) => restaurant.status === 'published'));
-  const [apiRestaurants, setApiRestaurants] = useState<typeof RESTAURANTS_LIST>([]);
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [showReservations, setShowReservations] = useState(searchParams.get('reservas') === '1');
 
   useEffect(() => {
-    getPublicRestaurants()
-      .then(({ restaurantes }) => setApiRestaurants(restaurantes.map((restaurant, index) => mapRestaurant(
-        restaurant,
-        RESTAURANTS_LIST[index % RESTAURANTS_LIST.length]?.image ?? '',
-      ))))
-      .catch(() => setApiRestaurants([]));
-  }, []);
+    if (searchParams.get('reservas') !== '1') return;
+    setShowReservations(true);
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
 
-  const restaurants = apiRestaurants.length > 0 ? apiRestaurants : [...RESTAURANTS_LIST, ...managedRestaurants];
+  const [apiRestaurants, setApiRestaurants] = useState<Restaurant[]>([]);
+  const [isLoadingRestaurants, setIsLoadingRestaurants] = useState(true);
+  const [restaurantsError, setRestaurantsError] = useState<string | null>(null);
+  const [catalogVersion, setCatalogVersion] = useState(0);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [category, setCategory] = useState('all');
+  const [zone, setZone] = useState('all');
+  const [sort, setSort] = useState<'name-asc' | 'name-desc'>('name-asc');
+
+  useEffect(() => {
+    let cancelled = false;
+    getPublicRestaurants()
+      .then(({ restaurantes }) => {
+        if (!cancelled) setApiRestaurants(restaurantes.map((restaurant) => mapRestaurant(restaurant)));
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setApiRestaurants([]);
+          setRestaurantsError(error instanceof Error ? error.message : 'No se pudieron cargar los restaurantes.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingRestaurants(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [catalogVersion]);
+
+  const restaurants = apiRestaurants;
   const normalizedSearchTerm = searchTerm.trim().toLocaleLowerCase();
-  const filteredRestaurants = normalizedSearchTerm
-    ? restaurants.filter((restaurant) =>
-      [restaurant.name, restaurant.type, restaurant.location]
-        .some((value) => value.toLocaleLowerCase().includes(normalizedSearchTerm)),
-    )
-    : restaurants;
+  const zoneOf = (restaurant: Restaurant) => restaurant.location.split(',').pop()?.trim() ?? restaurant.location;
+  const categories = [...new Set(restaurants.map((restaurant) => restaurant.type))].sort((a, b) => a.localeCompare(b, 'es'));
+  const zones = [...new Set(restaurants.map(zoneOf))].sort((a, b) => a.localeCompare(b, 'es'));
+  const hasActiveFilters = Boolean(normalizedSearchTerm) || category !== 'all' || zone !== 'all' || sort !== 'name-asc';
+
+  const filteredRestaurants = restaurants
+    .filter((restaurant) => {
+      if (category !== 'all' && restaurant.type !== category) return false;
+      if (zone !== 'all' && zoneOf(restaurant) !== zone) return false;
+      if (!normalizedSearchTerm) return true;
+      return [restaurant.name, restaurant.type, restaurant.location]
+        .some((value) => value.toLocaleLowerCase().includes(normalizedSearchTerm));
+    })
+    .sort((a, b) => (sort === 'name-desc' ? -1 : 1) * a.name.localeCompare(b.name, 'es'));
+
+  const groupedRestaurants = categories
+    .map((name) => ({ name, items: filteredRestaurants.filter((restaurant) => restaurant.type === name) }))
+    .filter((group) => group.items.length > 0);
+
+  const featuredRestaurants = restaurants.slice(0, 8);
+
+  const clearFilters = () => {
+    setSearchTerm('');
+    setCategory('all');
+    setZone('all');
+    setSort('name-asc');
+  };
 
   const scrollToRestaurants = () => {
     document.getElementById('restaurants')?.scrollIntoView({ behavior: 'smooth' });
@@ -57,13 +91,14 @@ export default function HomeView({ preview = false }: { preview?: boolean }) {
     scrollToRestaurants();
   };
 
-  const showAllRestaurants = () => {
-    setSearchTerm('');
-    scrollToRestaurants();
+  const retryCatalog = () => {
+    setIsLoadingRestaurants(true);
+    setRestaurantsError(null);
+    setCatalogVersion((version) => version + 1);
   };
 
   return (
-    <div className="min-h-screen bg-brand-secondary text-brand-primary selection:bg-brand-primary/10 pb-24 relative overflow-hidden">
+    <div className="min-h-screen bg-brand-secondary text-brand-primary selection:bg-brand-primary/10 relative overflow-hidden">
       {preview && (
         <div className="fixed inset-x-0 top-0 z-[60] flex items-center justify-center gap-3 bg-brand-primary px-4 py-2 text-center text-xs font-medium text-white shadow-lg">
           Vista previa del cliente
@@ -71,11 +106,8 @@ export default function HomeView({ preview = false }: { preview?: boolean }) {
         </div>
       )}
       {/* Top Navigation / Logo */}
-      <nav className="absolute top-0 left-0 right-0 z-50 px-6 py-6 md:px-12 md:py-8 flex items-center justify-between pointer-events-none">
-        <div className="pointer-events-auto flex items-center gap-2 text-brand-primary cursor-pointer hover:opacity-80 transition-opacity" onClick={() => window.scrollTo(0, 0)}>
-          <UtensilsCrossed className="w-8 h-8" />
-          <span className="text-2xl font-serif font-bold tracking-tight">SDReservas</span>
-        </div>
+      <nav className={`absolute left-0 right-0 z-50 px-6 py-6 md:px-12 md:py-8 flex items-center justify-between pointer-events-none ${preview ? 'top-10' : 'top-0'}`}>
+        <BrandLogo className="pointer-events-auto" />
         
         <div className="pointer-events-auto flex items-center gap-3">
           <button 
@@ -85,19 +117,12 @@ export default function HomeView({ preview = false }: { preview?: boolean }) {
             <CalendarIcon className="w-4 h-4" />
             <span className="hidden sm:inline">Mis Reservas</span>
           </button>
-          
-          <button
-            onClick={() => navigate(auth.role === 'admin' ? '/admin' : '/login')}
-            aria-label={auth.role === 'admin' ? 'Ir a administración' : 'Iniciar sesión'}
-            className="flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 bg-white/50 backdrop-blur-md rounded-full border border-gray-200/50 hover:bg-white hover:shadow-md transition-all shadow-sm text-brand-primary"
-          >
-            <User className="w-4 h-4 sm:w-5 sm:h-5" />
-          </button>
+          <UserMenu />
         </div>
       </nav>
 
       {/* Hero Section */}
-      <div className="pt-32 pb-24 px-4 sm:px-6 lg:px-8 relative overflow-hidden flex flex-col items-center justify-center text-center">
+      <div className="pt-32 pb-10 px-4 sm:px-6 lg:px-8 relative overflow-hidden flex flex-col items-center justify-center text-center">
         <motion.div
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
@@ -166,96 +191,112 @@ export default function HomeView({ preview = false }: { preview?: boolean }) {
         </div>
       </div>
 
-      {/* Recommended Section (Editorial Cards) */}
-      <div id="restaurants" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-20 mt-10">
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          className="flex items-center justify-between mb-10"
-        >
-          <h2 className="text-3xl font-serif font-medium text-brand-primary">
-            Selecciones Premium
-          </h2>
-          <button
-            type="button"
-            onClick={showAllRestaurants}
-            className="text-sm font-medium text-gray-500 hover:text-brand-primary transition-colors flex items-center gap-1 group"
-          >
-            Ver todos
-            <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-          </button>
-        </motion.div>
+      {/* Carrusel destacado */}
+      {!isLoadingRestaurants && !restaurantsError && (
+        <div className="relative z-20 mb-16">
+          <RestaurantCarousel restaurants={featuredRestaurants} title="Destacados para ti" />
+        </div>
+      )}
 
-        <motion.div
-          variants={containerVariants}
-          initial="hidden"
-          whileInView="show"
-          viewport={{ once: true, margin: "-100px" }}
-          className="grid grid-cols-1 md:grid-cols-2 gap-8 lg:gap-12"
-        >
-          {filteredRestaurants.map((restaurant, index) => (
-            <Link
-              key={restaurant.id}
-              to={`/restaurant/${restaurant.id}`}
-              className="block rounded-[2rem] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-primary/40"
-            >
-            <motion.div
-              variants={itemVariants}
-              className="group relative rounded-[2rem] overflow-hidden aspect-[4/3] md:aspect-[4/4] lg:aspect-[4/3] shadow-md hover:shadow-xl transition-all duration-500"
-            >
-              {/* Image Background */}
-              <img
-                src={restaurant.image}
-                alt={restaurant.name}
-                loading={index === 0 ? 'eager' : 'lazy'}
-                fetchPriority={index === 0 ? 'high' : 'auto'}
-                decoding="async"
-                className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-              />
+      {/* Catálogo con filtros y categorías */}
+      <div id="restaurants" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-20 scroll-mt-6">
+        <div className="mb-8 flex flex-col gap-1">
+          <h2 className="text-3xl font-serif font-medium text-brand-primary">Todos los restaurantes</h2>
+          {!isLoadingRestaurants && !restaurantsError && (
+            <p className="text-sm text-gray-500" aria-live="polite">
+              {filteredRestaurants.length} {filteredRestaurants.length === 1 ? 'resultado' : 'resultados'}
+            </p>
+          )}
+        </div>
 
-              {/* Gradient Overlay for text readability */}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-80 group-hover:opacity-90 transition-opacity" />
+        {restaurants.length > 0 && (
+          <div className="mb-10 space-y-4">
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrar por categoría">
+              {['all', ...categories].map((name) => {
+                const active = category === name;
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => setCategory(name)}
+                    aria-pressed={active}
+                    className={`rounded-full border px-4 py-2 text-sm font-medium transition-colors ${
+                      active
+                        ? 'border-brand-primary bg-brand-primary text-white'
+                        : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:text-brand-primary'
+                    }`}
+                  >
+                    {name === 'all' ? 'Todas las categorías' : name}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <SlidersHorizontal className="h-4 w-4 text-gray-400" aria-hidden="true" />
+              <SelectField label="Ubicación" value={zone} onChange={setZone}>
+                <option value="all">Todas</option>
+                {zones.map((name) => <option key={name} value={name}>{name}</option>)}
+              </SelectField>
+              <SelectField label="Ordenar" value={sort} onChange={(value) => setSort(value as 'name-asc' | 'name-desc')}>
+                <option value="name-asc">Nombre (A-Z)</option>
+                <option value="name-desc">Nombre (Z-A)</option>
+              </SelectField>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="ml-auto flex items-center gap-1 text-sm font-medium text-gray-500 transition-colors hover:text-brand-primary"
+                >
+                  <X className="h-4 w-4" /> Limpiar filtros
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
-              {/* Top Right Badge */}
-              <div className="absolute top-6 right-6">
-                <div className="bg-white/20 backdrop-blur-md border border-white/30 text-white px-3 py-1.5 rounded-full flex items-center shadow-sm">
-                  <Star className="w-4 h-4 text-yellow-400 mr-1.5 fill-yellow-400" />
-                  <span className="font-semibold text-sm">{restaurant.rating}</span>
-                </div>
-              </div>
-
-              {/* Bottom Content Area */}
-              <div className="absolute inset-x-0 bottom-0 p-8 flex flex-col justify-end transform transition-transform duration-500">
-                <div className="flex justify-between items-end">
-                  <div>
-                    <span className="inline-block px-3 py-1 bg-white/20 backdrop-blur-sm text-white border border-white/20 rounded-full text-xs font-medium uppercase tracking-wider mb-4">
-                      {restaurant.type}
-                    </span>
-                    <h3 className="text-3xl lg:text-4xl font-serif font-medium text-white mb-2 leading-tight">
-                      {restaurant.name}
-                    </h3>
-                    <div className="flex items-center text-white/80 text-sm font-medium">
-                      <MapPin className="w-4 h-4 mr-1.5" />
-                      {restaurant.location}
-                    </div>
-                  </div>
-
-                  {/* Hover Arrow Indicator */}
-                  <div className="w-12 h-12 rounded-full bg-white text-brand-primary flex items-center justify-center translate-y-4 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-500 shadow-lg">
-                    <ArrowRight className="w-5 h-5 -rotate-45" />
-                  </div>
-                </div>
-              </div>
-            </motion.div>
-            </Link>
-          ))}
-        </motion.div>
-        {filteredRestaurants.length === 0 && (
-          <p className="py-12 text-center text-gray-500">
-            No encontramos restaurantes para «{searchTerm}».
+        {isLoadingRestaurants && (
+          <p className="py-12 text-center text-gray-500" role="status">
+            Cargando restaurantes…
           </p>
         )}
+        {restaurantsError && !isLoadingRestaurants && (
+          <div role="alert" className="mx-auto max-w-lg rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-center text-sm text-red-800">
+            <p>{restaurantsError}</p>
+            <button
+              type="button"
+              onClick={retryCatalog}
+              className="mt-3 rounded-full border border-red-300 px-4 py-2 font-medium transition-colors hover:bg-red-100"
+            >
+              Reintentar
+            </button>
+          </div>
+        )}
+        {!isLoadingRestaurants && !restaurantsError && filteredRestaurants.length === 0 && (
+          <div className="py-12 text-center text-gray-500">
+            <p>{hasActiveFilters ? 'No encontramos restaurantes con esos filtros.' : 'No hay restaurantes disponibles por ahora.'}</p>
+            {hasActiveFilters && (
+              <button type="button" onClick={clearFilters} className="mt-3 text-sm font-medium text-brand-primary underline">
+                Limpiar filtros
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="space-y-14">
+          {groupedRestaurants.map((group) => (
+            <section key={group.name} aria-labelledby={`cat-${group.name}`}>
+              <div className="mb-6 flex items-baseline gap-3">
+                <h3 id={`cat-${group.name}`} className="text-2xl font-serif font-medium text-brand-primary">{group.name}</h3>
+                <span className="text-sm text-gray-400">{group.items.length}</span>
+              </div>
+              <div className="grid grid-cols-1 gap-8 md:grid-cols-2 lg:gap-10">
+                {group.items.map((restaurant) => (
+                  <RestaurantCard key={restaurant.id} restaurant={restaurant} />
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
       </div>
 
       {/* Slide-Over de Reservas */}

@@ -1,10 +1,14 @@
 import { lazy, Suspense, useEffect, useRef } from 'react';
-import { Link, Navigate, Routes, Route, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, Routes, Route, useLocation, useParams } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from './app/hooks';
-import { signOut } from './features/auth/store/authSlice';
+import { signIn, signOut } from './features/auth/store/authSlice';
 import { isRestaurantOpen } from './lib/restaurantHours';
 import { getMyReservations, mapReservation } from './lib/api/reservations';
 import { hydrateReservations } from './features/reservations/store/reservationsSlice';
+import { getCurrentUser } from './lib/api/auth';
+import { API_UNAUTHORIZED_EVENT } from './lib/api/client';
+
+import Footer from './features/home/components/Footer';
 
 const HomeView = lazy(() => import('./features/home/HomeView'));
 const BookingView = lazy(() => import('./features/booking/BookingView'));
@@ -65,39 +69,58 @@ function WaiterRoute() {
   return <WaiterView />;
 }
 
-function AdminTools() {
-  const auth = useAppSelector((state) => state.auth);
-  const dispatch = useAppDispatch();
-  const location = useLocation();
-  const navigate = useNavigate();
-  if (!auth.isAuthenticated || auth.role !== 'admin' || location.pathname !== '/admin') return null;
-  return (
-    <div className="fixed bottom-5 right-5 z-[70] flex flex-wrap items-center justify-end gap-2">
-      <Link to="/admin/vista-cliente" className="rounded-full bg-brand-primary px-5 py-3 text-sm font-medium text-white shadow-lg transition-transform hover:-translate-y-0.5">Vista de cliente</Link>
-      <button
-        onClick={() => { dispatch(signOut()); navigate('/', { replace: true }); }}
-        className="rounded-full bg-white px-4 py-3 text-sm font-medium text-red-600 shadow-lg ring-1 ring-red-100 transition-colors hover:bg-red-50"
-      >
-        Cerrar sesión
-      </button>
-    </div>
-  );
-}
-
 function SessionSync() {
   const dispatch = useAppDispatch();
-  const token = useAppSelector((state) => state.auth.token);
+  const auth = useAppSelector((state) => state.auth);
+  const { token } = auth;
   const loadedToken = useRef<string | undefined>(undefined);
 
   useEffect(() => {
-    if (!token || loadedToken.current === token) return;
+    const handleUnauthorized = () => dispatch(signOut());
+    window.addEventListener(API_UNAUTHORIZED_EVENT, handleUnauthorized);
+    return () => window.removeEventListener(API_UNAUTHORIZED_EVENT, handleUnauthorized);
+  }, [dispatch]);
+
+  useEffect(() => {
+    if (!token) {
+      loadedToken.current = undefined;
+      return;
+    }
+    if (loadedToken.current === token) return;
     loadedToken.current = token;
-    getMyReservations(token)
-      .then(({ reservas }) => dispatch(hydrateReservations(reservas.map(mapReservation))))
+    let cancelled = false;
+    const roleMap = {
+      CLIENTE: 'customer',
+      ADMIN: 'admin',
+      RECEPCIONISTA: 'receptionist',
+      MESERO: 'waiter',
+    } as const;
+
+    getCurrentUser(token)
+      .then(async ({ user }) => {
+        if (cancelled) return;
+        const role = roleMap[user.rol];
+        dispatch(signIn({
+          token,
+          userId: user.id,
+          email: user.email,
+          userName: user.nombre,
+          role,
+          restaurantId: auth.restaurantId ?? undefined,
+        }));
+        if (role === 'customer') {
+          const { reservas } = await getMyReservations(token);
+          if (!cancelled) dispatch(hydrateReservations(reservas.map(mapReservation)));
+        }
+      })
       .catch(() => {
-        loadedToken.current = undefined;
+        if (!cancelled) dispatch(signOut());
       });
-  }, [dispatch, token]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.restaurantId, dispatch, token]);
 
   return null;
 }
@@ -120,7 +143,7 @@ function App() {
           <Route path="/restaurant/:id" element={<BookingView />} />
         </Routes>
       </Suspense>
-      <AdminTools />
+      <Footer />
     </div>
   );
 }
