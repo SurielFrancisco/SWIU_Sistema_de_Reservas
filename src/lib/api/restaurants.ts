@@ -63,7 +63,26 @@ const shapeMap: Record<string, TableInfo['shape']> = {
   redonda: 'round-4',
   rectangular: 'rect-6',
   grupal: 'large-group',
+  // Mesas creadas desde el panel antes de normalizar la forma guardaban el código interno.
+  'square-2': 'square-2',
+  'square-4': 'square-4',
+  'round-4': 'round-4',
+  'rect-6': 'rect-6',
+  'rect-8': 'rect-8',
+  'large-group': 'large-group',
 };
+
+const apiShapeMap: Record<TableInfo['shape'], string> = {
+  'square-2': 'cuadrada',
+  'square-4': 'cuadrada',
+  'round-4': 'redonda',
+  'rect-6': 'rectangular',
+  'rect-8': 'rectangular',
+  'large-group': 'grupal',
+};
+
+/** Forma que se guarda en la API (`cuadrada`, `redonda`, `rectangular`, `grupal`). */
+export const toApiShape = (shape: TableInfo['shape']) => apiShapeMap[shape];
 
 /** Cloudinary: entrega la imagen recortada y optimizada (formato y calidad automáticos). */
 export function optimizeImageUrl(url: string | null | undefined, width = 1200): string {
@@ -128,7 +147,10 @@ export function mapLayout(api: ApiRestaurant): RestaurantLayout {
         label: table.etiqueta,
         capacity: table.capacidad,
         status: statusMap[table.estado],
-        shape: shapeMap[table.forma.toLowerCase()] ?? 'square-4',
+        shape: (() => {
+          const shape = shapeMap[table.forma.toLowerCase()] ?? 'square-4';
+          return shape === 'square-4' && table.capacidad <= 2 ? 'square-2' : shape;
+        })(),
         position: {
           x: table.posX ?? 16 + (index % 4) * 20,
           y: table.posY ?? 22 + Math.floor(index / 4) * 22,

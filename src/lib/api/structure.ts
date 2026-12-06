@@ -8,7 +8,7 @@ export const getFloors = (token: string, restaurantId: string) => apiFetch<{ pis
 export const createFloor = (token: string, restaurantId: string, input: Pick<ApiFloor, 'nombre'> & { orden?: number }) => apiFetch<{ piso: ApiFloor }>(`/restaurants/${restaurantId}/floors`, { method: 'POST', token, body: JSON.stringify(input) });
 export const deleteFloor = (token: string, floorId: string) => apiFetch<void>(`/floors/${floorId}`, { method: 'DELETE', token });
 export const getAreas = (token: string, restaurantId: string) => apiFetch<{ areas: ApiArea[] }>(`/restaurants/${restaurantId}/areas`, { token });
-export const createArea = (token: string, restaurantId: string, input: { pisoId: string; nombre: string }) => apiFetch<{ area: ApiArea }>(`/restaurants/${restaurantId}/areas`, { method: 'POST', token, body: JSON.stringify(input) });
+export const createArea = (token: string, restaurantId: string, input: { pisoId: string; nombre: string; posX?: number; posY?: number; ancho?: number; alto?: number }) => apiFetch<{ area: ApiArea }>(`/restaurants/${restaurantId}/areas`, { method: 'POST', token, body: JSON.stringify(input) });
 export const updateArea = (token: string, areaId: string, input: Partial<Pick<ApiArea, 'nombre' | 'posX' | 'posY' | 'ancho' | 'alto'>>) => apiFetch<{ area: ApiArea }>(`/areas/${areaId}`, { method: 'PATCH', token, body: JSON.stringify(input) });
 export const deleteArea = (token: string, areaId: string) => apiFetch<void>(`/areas/${areaId}`, { method: 'DELETE', token });
 export const getHours = (token: string, restaurantId: string) => apiFetch<{ zonaHoraria: string; horarios: ApiHours[] }>(`/restaurants/${restaurantId}/hours`, { token });

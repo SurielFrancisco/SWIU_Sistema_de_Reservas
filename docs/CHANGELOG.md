@@ -30,6 +30,9 @@ Agrega una fila a la tabla de la versión activa (o crea una nueva sección si i
 
 | Fecha | Tipo | Área | Descripción | Archivos clave |
 |---|---|---|---|---|
+| 2026-12-06 | `fix` | `admin` | Las mesas y áreas nuevas se colocan en un hueco libre (la mesa dentro de su área) en lugar de encimarse en la posición por defecto de la base de datos | `layoutPlacement.ts`, `AdminView.tsx`, `structure.ts` |
+| 2026-12-06 | `fix` | `admin` | La forma de la mesa se guarda con el vocabulario de la API (`cuadrada`, `redonda`, `rectangular`, `grupal`) y se lee correctamente, incluidas las mesas guardadas antes con el código interno | `restaurants.ts`, `AdminView.tsx` |
+| 2026-12-06 | `fix` | `admin` | La etiqueta de una mesa nueva parte del número `M-n` más alto en uso, para evitar el 409 por etiqueta repetida tras borrar una mesa | `layoutPlacement.ts`, `AdminView.tsx` |
 | 2026-11-17 | `fix` | `app` | Se restaura como destino predeterminado la API desplegada en Render en lugar del backend local | `client.ts`, `.env.example`, `README.md`, `CONTEXTO_SISTEMA.md` |
 | 2026-11-17 | `docs` | `app` | Se documenta el uso del backend local `sdreservas-api`, su URL y el arranque coordinado de frontend y API | `README.md`, `CONTEXTO_SISTEMA.md` |
 | 2026-11-17 | `feat` | `home` | Se habilita el buscador de la pantalla principal para filtrar restaurantes por nombre, tipo o ubicación, confirmar la búsqueda y restaurar el catálogo completo | `HomeView.tsx`, `CONTEXTO_SISTEMA.md` |

@@ -48,6 +48,7 @@ import {
   deleteRestaurantImage,
   getRestaurants,
   mapManagedRestaurant,
+  toApiShape,
   uploadRestaurantImage,
   updateRestaurant as updateRestaurantApi,
 } from '@/lib/api/restaurants';
@@ -75,6 +76,7 @@ import { ApiError } from '@/lib/api/client';
 import BrandLogo from '@/components/BrandLogo';
 import Notices from '@/components/Notices';
 import UserMenu from '@/features/auth/components/UserMenu';
+import { findFreeAreaRect, findFreeTablePosition, nextTableLabel } from './layoutPlacement';
 
 const shapes: { value: TableShape; label: string; capacity: number }[] = [
   { value: 'square-2', label: 'Cuadrada', capacity: 2 },
@@ -685,11 +687,16 @@ function Editor({
   const newArea = async () => {
     if (!floor || !areaName.trim()) return;
     setEditorError('');
+    const rect = findFreeAreaRect(floor);
     try {
       if (token) {
         await createAreaApi(token, restaurant.id, {
           pisoId: floor.id,
           nombre: areaName.trim(),
+          posX: rect.x,
+          posY: rect.y,
+          ancho: rect.width,
+          alto: rect.height,
         });
         setAreaName('');
         setEditorSuccess('Área creada exitosamente.');
@@ -702,8 +709,8 @@ function Editor({
             area: {
               id: createId(),
               name: areaName.trim(),
-              position: { x: 8, y: 10 },
-              size: { width: 30, height: 26 },
+              position: { x: rect.x, y: rect.y },
+              size: { width: rect.width, height: rect.height },
               color: '#f5f5f4',
             },
           }),
@@ -787,7 +794,8 @@ function Editor({
     if (!floor) return;
     setEditorError('');
     const targetArea = floor.areas?.find((area) => area.id === areaId) ?? floor.areas?.[0];
-    const etiqueta = `M-${placedTables + 1}`;
+    const etiqueta = nextTableLabel(restaurant.layout.floors);
+    const position = findFreeTablePosition(floor, targetArea);
 
     try {
       if (token && targetArea) {
@@ -795,7 +803,9 @@ function Editor({
           areaId: targetArea.id,
           etiqueta,
           capacidad: selectedShape.capacity,
-          forma: shape,
+          forma: toApiShape(shape),
+          posX: position.x,
+          posY: position.y,
         });
         setEditorSuccess(`Mesa "${etiqueta}" agregada al área ${targetArea.name}.`);
         await onReload();
@@ -810,7 +820,7 @@ function Editor({
               capacity: selectedShape.capacity,
               status: 'available',
               shape,
-              position: { x: 50, y: 50 },
+              position,
             },
           }),
         );

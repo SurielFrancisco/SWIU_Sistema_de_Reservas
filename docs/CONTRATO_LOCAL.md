@@ -21,8 +21,8 @@ Este documento registra las rutas que consume el frontend durante la iteración 
 | Crear restaurante | `POST /restaurants` | Sí (ADMIN) | `{ nombre, tipoCocina, ubicacion, rfc, limiteMesas, zonaHoraria }` | `{ restaurante: ApiRestaurant }` | `AdminView` |
 | Modificar restaurante | `PATCH /restaurants/:id` | Sí (ADMIN) | `{ nombre?, tipoCocina?, ubicacion?, activo? }` | `{ restaurante: ApiRestaurant }` | `AdminView` |
 | Pisos: crear / listar / eliminar | `POST/GET/DELETE /restaurants/:id/floors` | Sí (ADMIN) | `{ nombre, orden? }` | `{ piso }` / `{ pisos }` | `AdminView` |
-| Áreas: crear / listar / eliminar | `POST/GET/DELETE /restaurants/:id/areas` | Sí (ADMIN) | `{ pisoId, nombre }` | `{ area }` / `{ areas }` | `AdminView` |
-| Mesas: crear / editar / eliminar | `POST/PATCH/DELETE /restaurants/:id/tables` | Sí (ADMIN) | `{ areaId, etiqueta, capacidad, forma }` | `{ mesa }` | `AdminView` |
+| Áreas: crear / listar / eliminar | `POST/GET/DELETE /restaurants/:id/areas` | Sí (ADMIN) | `{ pisoId, nombre, posX?, posY?, ancho?, alto? }` (el panel envía un hueco libre del piso) | `{ area }` / `{ areas }` | `AdminView` |
+| Mesas: crear / editar / eliminar | `POST/PATCH/DELETE /restaurants/:id/tables` | Sí (ADMIN) | `{ areaId, etiqueta, capacidad, forma, posX?, posY? }`; `forma` ∈ `cuadrada`, `redonda`, `rectangular`, `grupal`; el panel envía un hueco libre dentro del área | `{ mesa }` | `AdminView` |
 | Estado de mesa manual | `PATCH /tables/:id/status` | Sí (ADMIN/RECEP) | `{ estado, motivo? }` | `{ mesa }` | `ReceptionView` |
 | Horarios: consultar / guardar | `GET/PUT /restaurants/:id/hours` | Sí (ADMIN) | `{ horarios: [{ diaSemana, apertura, cierre }] }` | `{ horarios }` | `AdminView` |
 | Modalidades de reserva | `GET/PUT /restaurants/:id/reservation-methods` | Sí (ADMIN) | `{ modalidades: [{ codigo, activa }] }` | `{ modalidades }` | `AdminView` |
