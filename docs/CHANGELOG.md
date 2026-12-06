@@ -30,6 +30,8 @@ Agrega una fila a la tabla de la versión activa (o crea una nueva sección si i
 
 | Fecha | Tipo | Área | Descripción | Archivos clave |
 |---|---|---|---|---|
+| 2026-12-06 | `fix` | `reception` | Reserva presencial: la duración se elige entre las que acepta la API (30, 60, 90, 120, 180 min); las mesas de todos los pisos aparecen agrupadas y se desactivan las fuera de servicio o sin capacidad para el grupo; se valida antes de enviar, el error se muestra dentro del diálogo y se evita el doble envío | `ReceptionView.tsx` |
+| 2026-12-06 | `fix` | `reception` | Recepción y mesero muestran «Cargando…» mientras llega el restaurante y, si falla, el motivo con «Reintentar»; antes ambos casos decían «Restaurante no disponible». Un restaurante sin pisos ya no bloquea la lista de reservas en recepción | `ReceptionView.tsx`, `WaiterView.tsx`, `operations/components.tsx` |
 | 2026-12-06 | `fix` | `admin` | La lista de restaurantes se carga una vez (y al reintentar); tras una edición solo se vuelve a pedir el restaurante afectado. Antes cada cambio de restaurante repetía una petición por restaurante. Los fallos de carga muestran error y «Reintentar» en vez de la copia local del login | `AdminView.tsx` |
 | 2026-12-06 | `fix` | `admin` | El equipo indica carga y error con reintento (antes decía «No hay empleados» si fallaba) y no muestra el del restaurante anterior; crear restaurante avisa si no se pudo preparar el plano inicial | `AdminView.tsx` |
 | 2026-12-06 | `fix` | `admin` | Protección contra doble clic al crear restaurante, crear o (des)activar empleados y en las acciones del plano (pisos, áreas, mesas); el piso nuevo usa el primer «Piso n» libre para evitar el 409 | `AdminView.tsx` |

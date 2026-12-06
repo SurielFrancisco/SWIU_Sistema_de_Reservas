@@ -14,13 +14,14 @@ import {
 } from '@/lib/api/reservations';
 import { getPublicRestaurant, getRestaurant, mapManagedRestaurant, updateTableStatus } from '@/lib/api/restaurants';
 import type { ManagedRestaurant, TableInfo, TableStatus } from '@/features/restaurants/types';
-import { ApiError } from '@/lib/api/client';
+import { ApiError, describeApiError } from '@/lib/api/client';
 import { getDateInTimeZone } from '@/lib/date';
 import Notices from '@/components/Notices';
 import {
   Dialog,
   FloorPlan,
   FloorTabs,
+  LoadingState,
   OperationsHeader,
   PageTitle,
   StatsRow,
@@ -36,6 +37,32 @@ type ReservationFilter = 'active' | 'upcoming' | 'in-room' | 'history' | 'all';
 
 /** Máximo que acepta la API por consulta (`?limit=`). */
 const RESERVATIONS_LIMIT = 200;
+
+/** Duraciones que acepta la API (`DURACIONES` en el backend). Antes el campo permitía 45, 75, 240… */
+const WALK_IN_DURATIONS = [
+  { value: 30, label: '30 min' },
+  { value: 60, label: '1 h' },
+  { value: 90, label: '1 h 30 min' },
+  { value: 120, label: '2 h' },
+  { value: 180, label: '3 h' },
+];
+const WALK_IN_MAX_GUESTS = 200;
+
+type WalkInTable = TableInfo & { floorName: string };
+
+/** Todas las mesas del restaurante (antes solo las del primer piso). */
+const walkInTables = (restaurant: ManagedRestaurant): WalkInTable[] =>
+  restaurant.layout.floors.flatMap((floor) => floor.tables.map((table) => ({ ...table, floorName: floor.name })));
+
+/** La API rechaza mesas fuera de servicio y con capacidad menor al grupo (una mesa por reserva aquí). */
+const walkInBlocker = (table: WalkInTable, guests: number): string | null =>
+  table.status === 'out-of-service' ? 'fuera de servicio' : table.capacity < guests ? 'capacidad insuficiente' : null;
+
+/** Mesa sugerida: la disponible más pequeña que alcance para el grupo. */
+const suggestWalkInTable = (tables: WalkInTable[], guests: number) =>
+  tables
+    .filter((table) => table.status === 'available' && !walkInBlocker(table, guests))
+    .sort((first, second) => first.capacity - second.capacity)[0]?.id ?? '';
 
 /** Estado de una reserva: punto de color + texto. */
 const reservationStates: Record<string, { label: string; dot: string }> = {
@@ -68,6 +95,9 @@ export default function ReceptionView() {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [listTruncated, setListTruncated] = useState(false);
   const latestRequest = useRef(0);
+  // Motivo si el restaurante no se pudo cargar. Sin él y sin restaurante, se está cargando:
+  // antes ambos casos mostraban «Restaurante no disponible para recepción».
+  const [loadFailure, setLoadFailure] = useState('');
 
   // Modales
   const [showWalkInModal, setShowWalkInModal] = useState(false);
@@ -75,6 +105,9 @@ export default function ReceptionView() {
   const [walkInGuests, setWalkInGuests] = useState(2);
   const [walkInTableId, setWalkInTableId] = useState('');
   const [walkInDuration, setWalkInDuration] = useState(90);
+  const [walkInError, setWalkInError] = useState('');
+  const [creatingWalkIn, setCreatingWalkIn] = useState(false);
+  const creatingWalkInRef = useRef(false);
 
   const [reservationToCancel, setReservationToCancel] = useState<StaffReservation | null>(null);
   const [cancelReason, setCancelReason] = useState('');
@@ -91,6 +124,7 @@ export default function ReceptionView() {
         if (requestId !== latestRequest.current) return;
         setRestaurantData(mapManagedRestaurant(restaurante, auth.email));
         setTimeZone(restaurante.zonaHoraria);
+        setLoadFailure('');
 
         // Sin `date`, la API devolvía las 100 reservas MÁS ANTIGUAS del restaurante:
         // con historial suficiente, las de hoy no aparecían. Se consulta un día concreto.
@@ -111,11 +145,13 @@ export default function ReceptionView() {
       } else {
         const { restaurante } = await getPublicRestaurant(restaurantId);
         setRestaurantData(mapManagedRestaurant(restaurante, ''));
+        setLoadFailure('');
       }
     } catch (requestError) {
-      if (requestId === latestRequest.current && requestError instanceof ApiError) {
-        setError(requestError.message);
-      }
+      if (requestId !== latestRequest.current) return;
+      const message = describeApiError(requestError, 'No se pudo cargar la información del restaurante.');
+      setError(message);
+      setLoadFailure(message);
     }
   }, [auth.email, auth.token, restaurantId, selectedDate]);
 
@@ -226,11 +262,33 @@ export default function ReceptionView() {
 
   const handleCreateWalkIn = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!auth.token || !restaurantId) return;
-    if (!walkInTableId) {
-      setError('Debes seleccionar una mesa para la reserva presencial.');
+    if (!auth.token || !restaurantId || !restaurant || creatingWalkInRef.current) return;
+    setWalkInError('');
+    if (walkInName.trim().length < 2) {
+      setWalkInError('Escribe el nombre del comensal o grupo (mínimo 2 caracteres).');
       return;
     }
+    if (!Number.isInteger(walkInGuests) || walkInGuests < 1 || walkInGuests > WALK_IN_MAX_GUESTS) {
+      setWalkInError(`Indica entre 1 y ${WALK_IN_MAX_GUESTS} personas.`);
+      return;
+    }
+    const table = walkInTables(restaurant).find((item) => item.id === walkInTableId);
+    if (!table) {
+      setWalkInError('Selecciona una mesa para la reserva presencial.');
+      return;
+    }
+    const blocker = walkInBlocker(table, walkInGuests);
+    if (blocker) {
+      setWalkInError(
+        blocker === 'fuera de servicio'
+          ? `La mesa ${table.label} está fuera de servicio.`
+          : `La mesa ${table.label} es para ${table.capacity} personas; el grupo es de ${walkInGuests}.`,
+      );
+      return;
+    }
+
+    creatingWalkInRef.current = true;
+    setCreatingWalkIn(true);
     try {
       setError('');
       setActionSuccess('');
@@ -244,24 +302,40 @@ export default function ReceptionView() {
       setWalkInName('');
       setWalkInGuests(2);
       setWalkInTableId('');
+      setWalkInDuration(90);
       setActionSuccess('Reserva presencial creada con éxito.');
       await loadData();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'No se pudo crear la reserva presencial.');
+      // El error se muestra dentro del diálogo (antes quedaba detrás, en la página).
+      setWalkInError(describeApiError(err, 'No se pudo crear la reserva presencial.'));
+    } finally {
+      creatingWalkInRef.current = false;
+      setCreatingWalkIn(false);
     }
   };
 
-  if (!restaurant || !floor) {
+  if (!restaurant) {
+    if (!loadFailure) return <LoadingState message="Cargando recepción…" />;
     return (
       <UnavailableState
-        message="Restaurante no disponible para recepción"
-        to="/admin"
-        label="Volver a administración"
+        message="No se pudo abrir la recepción"
+        detail={loadFailure}
+        onRetry={() => {
+          setLoadFailure('');
+          void loadData();
+        }}
+        {...(auth.role === 'admin' ? { to: '/admin', label: 'Volver a administración' } : {})}
       />
     );
   }
 
-  const allFloorTables = floor.tables;
+  const allTables = walkInTables(restaurant);
+  const tablesByFloor = restaurant.layout.floors.map((item) => ({
+    id: item.id,
+    name: item.name,
+    tables: allTables.filter((table) => item.tables.some((candidate) => candidate.id === table.id)),
+  }));
+  const noTableFits = !allTables.some((table) => !walkInBlocker(table, walkInGuests));
   const today = getDateInTimeZone(timeZone);
   const viewedDate = selectedDate ?? today;
   const isToday = viewedDate === today;
@@ -299,7 +373,8 @@ export default function ReceptionView() {
           type="button"
           onClick={() => {
             setShowWalkInModal(true);
-            setWalkInTableId(allFloorTables.find((t) => t.status === 'available')?.id ?? '');
+            setWalkInError('');
+            setWalkInTableId(suggestWalkInTable(allTables, walkInGuests));
           }}
           className={primaryButton}
         >
@@ -512,6 +587,10 @@ export default function ReceptionView() {
             </div>
           )}
         </section>
+        ) : !floor ? (
+          <p className="py-12 text-center text-sm text-gray-500">
+            Este restaurante aún no tiene pisos ni mesas configurados.
+          </p>
         ) : (
         <div className="grid gap-10 xl:grid-cols-[minmax(0,1fr)_320px]">
           <section aria-label="Plano de mesas" className="min-w-0">
@@ -555,9 +634,14 @@ export default function ReceptionView() {
         <Dialog
           title="Reserva presencial"
           description="Registra a un comensal que llega sin reserva."
-          onClose={() => setShowWalkInModal(false)}
+          onClose={() => !creatingWalkIn && setShowWalkInModal(false)}
         >
           <form onSubmit={handleCreateWalkIn} className="space-y-5">
+            {walkInError && (
+              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                {walkInError}
+              </p>
+            )}
             <label className="block">
               <span className="mb-2 block text-sm font-medium text-gray-600">Nombre del comensal o grupo</span>
               <input
@@ -574,23 +658,31 @@ export default function ReceptionView() {
                 <input
                   type="number"
                   min={1}
-                  max={30}
+                  max={WALK_IN_MAX_GUESTS}
                   value={walkInGuests}
-                  onChange={(e) => setWalkInGuests(Number(e.target.value))}
+                  onChange={(e) => {
+                    const guests = Number(e.target.value);
+                    setWalkInGuests(guests);
+                    // Si la mesa elegida ya no alcanza, se sugiere otra que sí.
+                    const current = allTables.find((table) => table.id === walkInTableId);
+                    if (!current || walkInBlocker(current, guests)) setWalkInTableId(suggestWalkInTable(allTables, guests));
+                  }}
                   className={fieldClass}
                 />
               </label>
               <label className="block">
-                <span className="mb-2 block text-sm font-medium text-gray-600">Duración (min)</span>
-                <input
-                  type="number"
-                  min={30}
-                  max={240}
-                  step={15}
+                <span className="mb-2 block text-sm font-medium text-gray-600">Duración</span>
+                <select
                   value={walkInDuration}
                   onChange={(e) => setWalkInDuration(Number(e.target.value))}
                   className={fieldClass}
-                />
+                >
+                  {WALK_IN_DURATIONS.map((duration) => (
+                    <option key={duration.value} value={duration.value}>
+                      {duration.label}
+                    </option>
+                  ))}
+                </select>
               </label>
             </div>
             <label className="block">
@@ -602,19 +694,36 @@ export default function ReceptionView() {
                 className={fieldClass}
               >
                 <option value="" disabled>Selecciona una mesa</option>
-                {allFloorTables.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    Mesa {t.label} · {t.capacity} personas · {statusLabel[t.status]}
-                  </option>
+                {tablesByFloor.map((group) => (
+                  <optgroup key={group.id} label={group.name}>
+                    {group.tables.map((t) => {
+                      const blocker = walkInBlocker(t, walkInGuests);
+                      return (
+                        <option key={t.id} value={t.id} disabled={Boolean(blocker)}>
+                          Mesa {t.label} · {t.capacity} personas · {blocker ?? statusLabel[t.status]}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
                 ))}
               </select>
+              {noTableFits && (
+                <span className="mt-2 block text-sm text-amber-700">
+                  Ninguna mesa tiene lugar para {walkInGuests} personas. Por ahora la reserva presencial usa una sola mesa.
+                </span>
+              )}
             </label>
             <div className="flex justify-end gap-3 pt-2">
-              <button type="button" onClick={() => setShowWalkInModal(false)} className={secondaryButton}>
+              <button
+                type="button"
+                onClick={() => setShowWalkInModal(false)}
+                disabled={creatingWalkIn}
+                className={secondaryButton}
+              >
                 Cancelar
               </button>
-              <button type="submit" className={primaryButton}>
-                Crear reserva
+              <button type="submit" disabled={creatingWalkIn} className={`${primaryButton} disabled:cursor-not-allowed disabled:opacity-40`}>
+                {creatingWalkIn ? 'Creando…' : 'Crear reserva'}
               </button>
             </div>
           </form>

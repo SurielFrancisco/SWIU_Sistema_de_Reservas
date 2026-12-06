@@ -3,11 +3,12 @@ import { useParams } from 'react-router-dom';
 import { useAppSelector } from '@/app/hooks';
 import type { ManagedRestaurant, TableInfo, TableStatus } from '@/features/restaurants/types';
 import { getPublicRestaurant, getRestaurant, mapManagedRestaurant, updateTableStatus } from '@/lib/api/restaurants';
-import { ApiError } from '@/lib/api/client';
+import { ApiError, describeApiError } from '@/lib/api/client';
 import Notices from '@/components/Notices';
 import {
   FloorPlan,
   FloorTabs,
+  LoadingState,
   OperationsHeader,
   PageTitle,
   StatsRow,
@@ -50,6 +51,9 @@ export default function WaiterView() {
   const [saving, setSaving] = useState(false);
   const [askingReason, setAskingReason] = useState(false);
   const [reason, setReason] = useState('');
+  // Motivo si el restaurante no se pudo cargar. Sin él y sin restaurante, se está cargando:
+  // antes ambos casos mostraban «Restaurante no disponible» y el error se ignoraba.
+  const [loadFailure, setLoadFailure] = useState('');
 
   const loadData = useCallback(async () => {
     if (!restaurantId) return;
@@ -58,8 +62,9 @@ export default function WaiterView() {
         ? await getRestaurant(restaurantId, auth.token)
         : await getPublicRestaurant(restaurantId);
       setRestaurantData(mapManagedRestaurant(restaurante, auth.email));
-    } catch {
-      // Fallback al store local si falla la red
+      setLoadFailure('');
+    } catch (err) {
+      setLoadFailure(describeApiError(err, 'No se pudo cargar la información del restaurante.'));
     }
   }, [auth.email, auth.token, restaurantId]);
 
@@ -119,14 +124,26 @@ export default function WaiterView() {
     void applyStatus(status);
   };
 
-  if (!restaurant || !floor) {
+  // Solo el admin tiene a dónde volver; para el personal, «/» lleva a la portada de clientes.
+  const backLink = auth.role === 'admin' ? { to: '/admin', label: 'Volver a administración' } : {};
+
+  if (!restaurant) {
+    if (!loadFailure) return <LoadingState message="Cargando vista de mesero…" />;
     return (
       <UnavailableState
-        message="Restaurante no disponible para la vista de mesero"
-        to={auth.role === 'admin' ? '/admin' : '/'}
-        label="Volver"
+        message="No se pudo abrir la vista de mesero"
+        detail={loadFailure}
+        onRetry={() => {
+          setLoadFailure('');
+          void loadData();
+        }}
+        {...backLink}
       />
     );
+  }
+
+  if (!floor) {
+    return <UnavailableState message="Este restaurante aún no tiene pisos ni mesas configurados" {...backLink} />;
   }
 
   return (

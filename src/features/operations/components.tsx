@@ -87,19 +87,61 @@ export function OperationsHeader({
 }
 
 /** Pantalla cuando el restaurante no existe o no se pudo cargar. */
-export function UnavailableState({ message, to, label }: { message: string; to: string; label: string }) {
+export function UnavailableState({
+  message,
+  detail,
+  to,
+  label,
+  onRetry,
+}: {
+  message: string;
+  /** Motivo concreto (p. ej. el error de la API). */
+  detail?: string;
+  to?: string;
+  label?: string;
+  onRetry?: () => void;
+}) {
   const isStaff = useAppSelector((state) => state.auth.role !== 'admin');
   return (
     <main className="flex min-h-screen flex-col items-center justify-center bg-brand-secondary p-6 text-center">
       <BrandLogo static={isStaff} className="absolute left-6 top-6 md:left-8 md:top-8" />
       <UtensilsCrossed className="h-10 w-10 text-gray-300" aria-hidden="true" />
       <h1 className="mt-4 font-serif text-2xl font-medium text-brand-primary">{message}</h1>
-      <Link
-        to={to}
-        className="mt-6 inline-flex h-11 items-center gap-2 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black"
-      >
-        <ArrowLeft className="h-4 w-4" /> {label}
-      </Link>
+      {detail && <p role="alert" className="mt-2 max-w-md text-sm text-gray-500">{detail}</p>}
+      <div className="mt-6 flex flex-wrap justify-center gap-3">
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex h-11 items-center gap-2 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black"
+          >
+            Reintentar
+          </button>
+        )}
+        {to && label && (
+          <Link
+            to={to}
+            className={
+              onRetry
+                ? 'inline-flex h-11 items-center gap-2 rounded-full border border-border bg-white px-6 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300'
+                : 'inline-flex h-11 items-center gap-2 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black'
+            }
+          >
+            <ArrowLeft className="h-4 w-4" /> {label}
+          </Link>
+        )}
+      </div>
+    </main>
+  );
+}
+
+/** Pantalla mientras se carga el restaurante de una consola operativa. */
+export function LoadingState({ message }: { message: string }) {
+  const isStaff = useAppSelector((state) => state.auth.role !== 'admin');
+  return (
+    <main className="flex min-h-screen flex-col items-center justify-center bg-brand-secondary p-6 text-center">
+      <BrandLogo static={isStaff} className="absolute left-6 top-6 md:left-8 md:top-8" />
+      <p role="status" className="text-sm text-gray-500">{message}</p>
     </main>
   );
 }
