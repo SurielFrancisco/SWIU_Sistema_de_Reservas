@@ -1775,6 +1775,22 @@ const isValidRange = (hours?: Pick<RestaurantHours, 'open' | 'close'>) =>
 
 const DEFAULT_DAY_HOURS = { open: '12:00', close: '22:00' };
 
+/**
+ * Horas cada 15 min para el horario. La API acepta 24:00 como cierre (medianoche), pero
+ * `<input type="time">` no puede mostrarlo: un restaurante abierto hasta medianoche
+ * aparecía con el cierre en blanco y no había forma de elegirlo.
+ */
+const QUARTER_HOURS = Array.from(
+  { length: 97 },
+  (_, index) => `${String(Math.floor(index / 4)).padStart(2, '0')}:${String((index % 4) * 15).padStart(2, '0')}`,
+);
+const scheduleChoices = (kind: 'open' | 'close', current: string) => {
+  const base = kind === 'open' ? QUARTER_HOURS.slice(0, 96) : QUARTER_HOURS.slice(1);
+  // Un valor guardado fuera de la cuadrícula (p. ej. 12:10) se conserva como opción.
+  return !current || base.includes(current) ? base : [...base, current].sort();
+};
+const scheduleLabel = (value: string) => (value === '24:00' ? '24:00 (medianoche)' : value);
+
 function ScheduleEditor({
   restaurantId,
   schedule,
@@ -1814,7 +1830,7 @@ function ScheduleEditor({
     const invalidDays = weekdays.filter((day) => schedule[day.value]?.enabled && !isValidRange(schedule[day.value]));
     if (invalidDays.length > 0) {
       setError(
-        `Revisa el horario de ${invalidDays.map((day) => day.label).join(', ')}: la hora de cierre debe ser posterior a la de apertura. Aún no se admiten horarios que terminan después de medianoche.`,
+        `Revisa el horario de ${invalidDays.map((day) => day.label).join(', ')}: la hora de cierre debe ser posterior a la de apertura. Para abrir hasta medianoche elige «24:00»; aún no se admiten horarios que terminan después.`,
       );
       return;
     }
@@ -1878,26 +1894,32 @@ function ScheduleEditor({
                 {day.label}
               </label>
               <span className="hidden text-sm text-gray-500 sm:inline">de</span>
-              <input
+              <select
                 aria-label={`Apertura ${day.label}`}
-                type="time"
                 value={hours.open}
                 disabled={!hours.enabled}
                 aria-invalid={invalid}
                 onChange={(event) => updateDay(day.value, { open: event.target.value })}
                 className="h-10 rounded-full border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary disabled:cursor-not-allowed disabled:opacity-40"
-              />
-              <input
+              >
+                {scheduleChoices('open', hours.open).map((value) => (
+                  <option key={value} value={value}>{value}</option>
+                ))}
+              </select>
+              <select
                 aria-label={`Cierre ${day.label}`}
-                type="time"
                 value={hours.close}
                 disabled={!hours.enabled}
                 aria-invalid={invalid}
                 onChange={(event) => updateDay(day.value, { close: event.target.value })}
                 className={`h-10 rounded-full border bg-white px-4 text-sm outline-none focus:border-brand-primary disabled:cursor-not-allowed disabled:opacity-40 ${
-                  invalid ? 'border-red-400' : 'border-border'
+                  invalid ? 'border-red-500' : 'border-border'
                 }`}
-              />
+              >
+                {scheduleChoices('close', hours.close).map((value) => (
+                  <option key={value} value={value}>{scheduleLabel(value)}</option>
+                ))}
+              </select>
               {invalid && (
                 <p className="text-sm text-red-700 sm:col-span-4">
                   El cierre debe ser posterior a la apertura.

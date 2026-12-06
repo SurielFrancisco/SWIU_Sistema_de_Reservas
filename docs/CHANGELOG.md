@@ -30,6 +30,9 @@ Agrega una fila a la tabla de la versión activa (o crea una nueva sección si i
 
 | Fecha | Tipo | Área | Descripción | Archivos clave |
 |---|---|---|---|---|
+| 2026-12-06 | `fix` | `app` | Al cargar la app se vuelve a validar la sesión y a pedir las reservas del cliente: con el doble montaje de React en desarrollo, un `ref` lo anulaba y «Mis reservas» mostraba la copia vieja del navegador. La sesión solo se cierra con un 401; antes cualquier error (p. ej. un corte de red) la cerraba | `App.tsx` |
+| 2026-12-06 | `fix` | `reservations` | Si la cancelación choca con el estado actual (409, p. ej. ya cancelada en otra pestaña), la lista se actualiza desde la API y el diálogo no ofrece «Reintentar» | `ReservationsList.tsx` |
+| 2026-12-06 | `fix` | `admin` | El horario usa selectores cada 15 min con «24:00 (medianoche)»: el campo de hora del navegador mostraba en blanco un cierre a medianoche y no permitía elegirlo | `AdminView.tsx` |
 | 2026-12-06 | `fix` | `admin` | El aviso de elementos encimados se muestra debajo del plano: arriba empujaba el lienzo durante un arrastre y la mesa dejaba de seguir al cursor | `PlanEditor.tsx` |
 | 2026-12-06 | `fix` | `booking` | Las mesas del plano del cliente miden un % del lienzo 4:3 (igual que en el editor) en lugar de píxeles con escalado por escalones; en lienzos de menos de 800 px se encimaban. Separación mínima entre mesas ampliada para las sillas decorativas | `Table.tsx`, `TableMapContainer.tsx`, `floorGeometry.ts` |
 | 2026-12-06 | `style` | `app` | Se retiran los avisos en caja tintada con borde (errores, confirmaciones, disponibilidad, plano) y los íconos en círculo de color de los diálogos; los mensajes pasan a texto simple en su color | `PlanEditor.tsx`, `AdminView.tsx`, `BookingForm.tsx`, `ReservationsList.tsx`, `ReceptionView.tsx`, `HomeView.tsx`, `LoginView.tsx` |

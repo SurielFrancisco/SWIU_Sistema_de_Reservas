@@ -6,7 +6,7 @@ import { isRestaurantOpen } from './lib/restaurantHours';
 import { getMyReservations, mapReservation } from './lib/api/reservations';
 import { hydrateReservations } from './features/reservations/store/reservationsSlice';
 import { getCurrentUser } from './lib/api/auth';
-import { API_UNAUTHORIZED_EVENT } from './lib/api/client';
+import { API_UNAUTHORIZED_EVENT, ApiError } from './lib/api/client';
 
 import Footer from './features/home/components/Footer';
 
@@ -71,9 +71,13 @@ function WaiterRoute() {
 
 function SessionSync() {
   const dispatch = useAppDispatch();
-  const auth = useAppSelector((state) => state.auth);
-  const { token } = auth;
-  const loadedToken = useRef<string | undefined>(undefined);
+  const token = useAppSelector((state) => state.auth.token);
+  const restaurantId = useAppSelector((state) => state.auth.restaurantId);
+  // Se lee al validar la sesión, sin ser dependencia: cambiarlo no debe revalidarla.
+  const restaurantIdRef = useRef(restaurantId);
+  useEffect(() => {
+    restaurantIdRef.current = restaurantId;
+  }, [restaurantId]);
 
   useEffect(() => {
     const handleUnauthorized = () => dispatch(signOut());
@@ -81,13 +85,15 @@ function SessionSync() {
     return () => window.removeEventListener(API_UNAUTHORIZED_EVENT, handleUnauthorized);
   }, [dispatch]);
 
+  /**
+   * Al cargar la app (o cambiar de token) valida la sesión y, para clientes, trae sus
+   * reservas. Antes un `ref` evitaba repetir la validación, pero con el doble montaje de
+   * React en desarrollo la anulaba: tras recargar nunca se pedían `/reservations/mine` y
+   * «Mis reservas» mostraba la copia vieja del navegador. Además, cualquier error (p. ej.
+   * un corte de red) cerraba la sesión; ahora solo la cierra un 401.
+   */
   useEffect(() => {
-    if (!token) {
-      loadedToken.current = undefined;
-      return;
-    }
-    if (loadedToken.current === token) return;
-    loadedToken.current = token;
+    if (!token) return;
     let cancelled = false;
     const roleMap = {
       CLIENTE: 'customer',
@@ -106,21 +112,25 @@ function SessionSync() {
           email: user.email,
           userName: user.nombre,
           role,
-          restaurantId: auth.restaurantId ?? undefined,
+          restaurantId: restaurantIdRef.current ?? undefined,
         }));
         if (role === 'customer') {
-          const { reservas } = await getMyReservations(token);
-          if (!cancelled) dispatch(hydrateReservations(reservas.map(mapReservation)));
+          try {
+            const { reservas } = await getMyReservations(token);
+            if (!cancelled) dispatch(hydrateReservations(reservas.map(mapReservation)));
+          } catch {
+            // Sin conexión se conserva la copia local; no es motivo para cerrar la sesión.
+          }
         }
       })
-      .catch(() => {
-        if (!cancelled) dispatch(signOut());
+      .catch((error) => {
+        if (!cancelled && error instanceof ApiError && error.status === 401) dispatch(signOut());
       });
 
     return () => {
       cancelled = true;
     };
-  }, [auth.restaurantId, dispatch, token]);
+  }, [dispatch, token]);
 
   return null;
 }

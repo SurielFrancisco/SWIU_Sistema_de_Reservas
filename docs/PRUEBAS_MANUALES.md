@@ -120,7 +120,7 @@ El plano está **bloqueado** por defecto. «Editar plano» activa el modo edici�
 ## C. Admin · horario y tipos de reserva
 
 - [ ] **C1 [9] Activar un día cerrado.** En «Horario», desactiva el domingo, guarda y recarga. Vuelve a activar el domingo.
-  **Esperado:** las horas se rellenan con las de otro día abierto (no `00:00`). «Guardar horario» muestra «Horario guardado».
+  **Esperado:** las horas se rellenan con las de otro día abierto (no `00:00`). Un cierre a medianoche se ve como «24:00 (medianoche)», no en blanco. «Guardar horario» muestra «Horario guardado».
 - [ ] **C2 [9] Rango inválido.** Pon en un día un cierre anterior a la apertura.
   **Esperado:** la fila se marca en rojo con «El cierre debe ser posterior a la apertura». Al pulsar «Guardar horario», el mensaje nombra ese día y en Network no aparece ningún `PUT`.
 - [ ] **C3 [10] Cambios como borrador.** En «Tipos de reserva», cambia dos interruptores.
@@ -174,6 +174,10 @@ Entra como recepcionista por `/login/admin`, o como admin desde «⋯ → Abrir 
   **Esperado:** «Mis reservas» muestra solo las de B.
 - [ ] **G3 [17] Personal tras otra cuenta.** Como Cliente A, ve a `/login/admin` y entra como recepcionista (en horario).
   **Esperado:** se abre la recepción normalmente, sin «El restaurante está fuera de horario».
+- [ ] **G5 Recargar actualiza «Mis reservas».** Como cliente, crea una reserva desde otro dispositivo (o la API) y recarga la página.
+  **Esperado:** la nueva reserva aparece sin volver a iniciar sesión.
+- [ ] **G6 Un corte de red no cierra la sesión.** Con la sesión iniciada, detén el backend y recarga la página; vuelve a levantarlo.
+  **Esperado:** la sesión sigue abierta. Solo un token inválido o vencido (401) la cierra.
 - [ ] **G4 [17] Restos de versiones anteriores.** Con la sesión cerrada, edita en Local Storage `sdreservas-state` y agrega una reserva cualquiera en `reservations`. Recarga.
   **Esperado:** la reserva no aparece en «Mis reservas» ni bloquea mesas. (Se borra de Local Storage en cuanto la app vuelve a guardar, por ejemplo al iniciar sesión.)
 
@@ -194,7 +198,7 @@ Entra como recepcionista por `/login/admin`, o como admin desde «⋯ → Abrir 
 ## I. Cancelación de reservas
 
 - [ ] **I1 [20] Error de la API dentro del diálogo.** Como cliente, crea una reserva para dentro de unos minutos y deja abierta la pestaña «Mis Reservas» **sin recargar**. Cuando llegue la hora, en recepción (otra ventana) haz check-in de esa reserva. En la ventana del cliente pulsa «Cancelar Reserva» → «Sí, Cancelar».
-  **Esperado:** el error («No se puede cancelar una reserva en estado CHECKED_IN») aparece **dentro** del diálogo y el botón dice «Reintentar». Al cerrar el diálogo, el error desaparece y no queda ningún aviso fijo en pantalla; al abrirlo de nuevo, ya no está.
+  **Esperado:** el error («No se puede cancelar una reserva en estado CHECKED_IN») aparece **dentro** del diálogo, «Sí, Cancelar» queda desactivado y el otro botón dice «Cerrar» (reintentar no serviría). La lista se actualiza sola con el estado real de la reserva. Al cerrar el diálogo, el error desaparece y no queda ningún aviso fijo en pantalla.
   *Alternativa más rápida:* abre «Mis Reservas» en dos pestañas, cancela la reserva en la primera y luego intenta cancelarla en la segunda sin recargar (error «…en estado CANCELLED»).
 - [ ] **I2 [20] Error de red y reintento.** Con una reserva cancelable, pon Offline y confirma la cancelación.
   **Esperado:** error dentro del diálogo y el botón dice «Reintentar». Vuelve a en línea, pulsa «Reintentar» y la reserva queda cancelada.

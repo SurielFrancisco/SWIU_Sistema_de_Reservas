@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAppDispatch, useAppSelector } from '@/app/hooks';
-import { cancelReservation } from '../store/reservationsSlice';
-import { cancelReservation as cancelReservationApi } from '@/lib/api/reservations';
+import { cancelReservation, hydrateReservations } from '../store/reservationsSlice';
+import { cancelReservation as cancelReservationApi, getMyReservations, mapReservation } from '@/lib/api/reservations';
 import { ApiError, describeApiError } from '@/lib/api/client';
 import { CalendarDays, Clock, Users, MapPin, XCircle, User, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -60,10 +60,16 @@ export default function ReservationsList() {
       setReservationToCancel(null);
     } catch (error) {
       setCancelError(describeApiError(error, 'No se pudo cancelar la reserva. Inténtalo de nuevo.'));
-      setCancelBlocked(
-        error instanceof ApiError &&
-          ['CANCELLATION_WINDOW_CLOSED', 'PAID_CANCELLATION_UNAVAILABLE'].includes(error.code ?? ''),
-      );
+      // 409: la reserva ya no se puede cancelar (fuera de plazo, de pago o ya cambió de estado,
+      // p. ej. cancelada en otra pestaña o registrada por recepción). Reintentar no sirve y la
+      // lista estaba desactualizada: se vuelve a pedir a la API para mostrar el estado real.
+      const conflict = error instanceof ApiError && error.status === 409;
+      setCancelBlocked(conflict);
+      if (conflict && token) {
+        getMyReservations(token)
+          .then(({ reservas }) => dispatch(hydrateReservations(reservas.map(mapReservation))))
+          .catch(() => undefined);
+      }
     } finally {
       cancellingRef.current = false;
       setCancelling(false);
