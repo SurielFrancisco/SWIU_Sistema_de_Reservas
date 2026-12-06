@@ -71,7 +71,7 @@ import {
   getRestaurantReservationMethods,
   updateRestaurantReservationMethods as updateMethodsApi,
 } from '@/lib/api/reservationMethods';
-import { ApiError } from '@/lib/api/client';
+import { ApiError, describeApiError } from '@/lib/api/client';
 import BrandLogo from '@/components/BrandLogo';
 import Notices from '@/components/Notices';
 import UserMenu from '@/features/auth/components/UserMenu';
@@ -1447,6 +1447,17 @@ function EmployeeManager({
   );
 }
 
+const timeToMinutes = (value: string) => {
+  const [hours, minutes] = value.split(':').map(Number);
+  return hours * 60 + minutes;
+};
+
+/** La API exige cierre posterior a la apertura el mismo día (no admite pasar de medianoche). */
+const isValidRange = (hours?: Pick<RestaurantHours, 'open' | 'close'>) =>
+  Boolean(hours?.open && hours?.close) && timeToMinutes(hours!.close) > timeToMinutes(hours!.open);
+
+const DEFAULT_DAY_HOURS = { open: '12:00', close: '22:00' };
+
 function ScheduleEditor({
   restaurantId,
   schedule,
@@ -1461,16 +1472,35 @@ function ScheduleEditor({
   const dispatch = useAppDispatch();
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const updateDay = (day: Weekday, changes: Partial<RestaurantHours>) => {
-    dispatch(updateRestaurantDay({ restaurantId, day, changes }));
-    onScheduleChange(day, changes);
+    let next = changes;
+    // Un día cerrado llega de la API como 00:00–00:00 y la API rechaza ese rango.
+    // Al abrirlo se proponen las horas de otro día abierto (o 12:00–22:00).
+    if (changes.enabled && !isValidRange(schedule[day])) {
+      const template =
+        weekdays.map((item) => schedule[item.value]).find((hours) => hours?.enabled && isValidRange(hours)) ??
+        DEFAULT_DAY_HOURS;
+      next = { ...changes, open: template.open, close: template.close };
+    }
+    setSuccess('');
+    dispatch(updateRestaurantDay({ restaurantId, day, changes: next }));
+    onScheduleChange(day, next);
   };
 
   const saveToApi = async () => {
     setError('');
     setSuccess('');
     if (!token) return;
+
+    const invalidDays = weekdays.filter((day) => schedule[day.value]?.enabled && !isValidRange(schedule[day.value]));
+    if (invalidDays.length > 0) {
+      setError(
+        `Revisa el horario de ${invalidDays.map((day) => day.label).join(', ')}: la hora de cierre debe ser posterior a la de apertura. Aún no se admiten horarios que terminan después de medianoche.`,
+      );
+      return;
+    }
 
     const horariosToSend: ApiHours[] = weekdays
       .filter((day) => schedule[day.value]?.enabled)
@@ -1480,11 +1510,14 @@ function ScheduleEditor({
         cierre: schedule[day.value].close,
       }));
 
+    setSaving(true);
     try {
       await replaceHoursApi(token, restaurantId, horariosToSend);
       setSuccess('Horario guardado.');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Error al guardar horario.');
+      setError(describeApiError(err, 'No se pudo guardar el horario.'));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -1496,9 +1529,10 @@ function ScheduleEditor({
           <button
             type="button"
             onClick={saveToApi}
-            className="h-11 shrink-0 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black"
+            disabled={saving}
+            className="h-11 shrink-0 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-40"
           >
-            Guardar horario
+            {saving ? 'Guardando…' : 'Guardar horario'}
           </button>
         )}
       </div>
@@ -1511,6 +1545,7 @@ function ScheduleEditor({
       <div className="divide-y divide-border">
         {weekdays.map((day) => {
           const hours = schedule[day.value];
+          const invalid = hours.enabled && !isValidRange(hours);
           return (
             <div
               key={day.value}
@@ -1531,6 +1566,7 @@ function ScheduleEditor({
                 type="time"
                 value={hours.open}
                 disabled={!hours.enabled}
+                aria-invalid={invalid}
                 onChange={(event) => updateDay(day.value, { open: event.target.value })}
                 className="h-10 rounded-full border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary disabled:cursor-not-allowed disabled:opacity-40"
               />
@@ -1539,9 +1575,17 @@ function ScheduleEditor({
                 type="time"
                 value={hours.close}
                 disabled={!hours.enabled}
+                aria-invalid={invalid}
                 onChange={(event) => updateDay(day.value, { close: event.target.value })}
-                className="h-10 rounded-full border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary disabled:cursor-not-allowed disabled:opacity-40"
+                className={`h-10 rounded-full border bg-white px-4 text-sm outline-none focus:border-brand-primary disabled:cursor-not-allowed disabled:opacity-40 ${
+                  invalid ? 'border-red-400' : 'border-border'
+                }`}
               />
+              {invalid && (
+                <p className="text-sm text-red-700 sm:col-span-4">
+                  El cierre debe ser posterior a la apertura.
+                </p>
+              )}
             </div>
           );
         })}
@@ -1551,7 +1595,25 @@ function ScheduleEditor({
 }
 
 const PAID_CODES = ['AUTO_FIXED', 'PER_PERSON', 'TABLE_FIXED', 'TABLE_PER_PERSON'];
+const PAID_UNITS: Record<string, string> = {
+  AUTO_FIXED: 'por reserva',
+  PER_PERSON: 'por persona',
+  TABLE_FIXED: 'por reserva',
+  TABLE_PER_PERSON: 'por persona',
+};
+const MAX_PRICE = 100000;
 
+type MethodsConfig = { active: string[]; prices: Record<string, string> };
+
+const sameConfig = (first: MethodsConfig, second: MethodsConfig) =>
+  [...first.active].sort().join() === [...second.active].sort().join() &&
+  PAID_CODES.every((code) => !first.active.includes(code) || first.prices[code] === second.prices[code]);
+
+/**
+ * Tipos de reserva como borrador con «Guardar cambios». Antes cada interruptor
+ * guardaba al instante y se quedaba encendido aunque la API lo rechazara, y una
+ * modalidad de pago se activaba con una tarifa por defecto que el admin no elegía.
+ */
 function ReservationMethodsEditor({
   restaurantId,
   token,
@@ -1559,36 +1621,39 @@ function ReservationMethodsEditor({
   restaurantId: string;
   token: string;
 }) {
-  const [activeCodes, setActiveCodes] = useState<string[]>(['AUTO_FREE', 'TABLE_FREE']);
-  const [fixedPrice, setFixedPrice] = useState('200');
-  const [personPrice, setPersonPrice] = useState('75');
-  const [tableFixedPrice, setTableFixedPrice] = useState('250');
-  const [tablePersonPrice, setTablePersonPrice] = useState('90');
+  const [data, setData] = useState<{ restaurantId: string; saved: MethodsConfig; draft: MethodsConfig } | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-
-  const priceFor = (code: string) =>
-    code === 'AUTO_FIXED' ? Number(fixedPrice)
-      : code === 'PER_PERSON' ? Number(personPrice)
-        : code === 'TABLE_FIXED' ? Number(tableFixedPrice)
-          : code === 'TABLE_PER_PERSON' ? Number(tablePersonPrice)
-            : undefined;
+  const [saving, setSaving] = useState(false);
+  const latestLoad = useRef(0);
 
   const load = useCallback(async () => {
-    if (!token) return;
+    const requestId = ++latestLoad.current;
     try {
+      if (!token) throw new Error('Inicia sesión de nuevo para configurar los tipos de reserva.');
       const { modalidades } = await getRestaurantReservationMethods(token, restaurantId);
-      setActiveCodes(modalidades.filter((m) => m.activa).map((m) => m.codigo));
-      const fixed = modalidades.find((m) => m.codigo === 'AUTO_FIXED');
-      const person = modalidades.find((m) => m.codigo === 'PER_PERSON');
-      if (typeof fixed?.importe === 'number') setFixedPrice(String(fixed.importe));
-      if (typeof person?.importe === 'number') setPersonPrice(String(person.importe));
-      const tableFixed = modalidades.find((m) => m.codigo === 'TABLE_FIXED');
-      const tablePerson = modalidades.find((m) => m.codigo === 'TABLE_PER_PERSON');
-      if (typeof tableFixed?.importe === 'number') setTableFixedPrice(String(tableFixed.importe));
-      if (typeof tablePerson?.importe === 'number') setTablePersonPrice(String(tablePerson.importe));
-    } catch {
-      // Ignorar si falla
+      if (requestId !== latestLoad.current) return;
+      const config: MethodsConfig = {
+        active: modalidades.filter((method) => method.activa).map((method) => method.codigo),
+        prices: Object.fromEntries(
+          PAID_CODES.map((code) => {
+            const amount = modalidades.find((method) => method.codigo === code)?.importe;
+            return [code, typeof amount === 'number' ? String(amount) : ''];
+          }),
+        ),
+      };
+      setLoadError('');
+      setData({ restaurantId, saved: config, draft: config });
+    } catch (err) {
+      if (requestId !== latestLoad.current) return;
+      setLoadError(
+        err instanceof ApiError
+          ? describeApiError(err, 'No se pudieron cargar los tipos de reserva.')
+          : err instanceof Error
+            ? err.message
+            : 'No se pudieron cargar los tipos de reserva.',
+      );
     }
   }, [restaurantId, token]);
 
@@ -1596,90 +1661,80 @@ function ReservationMethodsEditor({
     load();
   }, [load]);
 
-  const toggle = async (code: string) => {
+  // Datos de otro restaurante (el editor no se vuelve a montar al cambiar) cuentan como no cargados.
+  const ready = data?.restaurantId === restaurantId ? data : null;
+  const dirty = ready ? !sameConfig(ready.draft, ready.saved) : false;
+
+  const updateDraft = (update: (draft: MethodsConfig) => MethodsConfig) => {
+    setSuccess('');
+    setData((current) => (current ? { ...current, draft: update(current.draft) } : current));
+  };
+
+  const toggle = (code: string) =>
+    updateDraft((draft) => ({
+      ...draft,
+      active: draft.active.includes(code) ? draft.active.filter((item) => item !== code) : [...draft.active, code],
+    }));
+
+  const setPrice = (code: string, value: string) =>
+    updateDraft((draft) => ({ ...draft, prices: { ...draft.prices, [code]: value } }));
+
+  const save = async () => {
+    if (!ready) return;
     setError('');
     setSuccess('');
-    const nextCodes = activeCodes.includes(code)
-      ? activeCodes.filter((c) => c !== code)
-      : [...activeCodes, code];
-
-    if (nextCodes.length === 0) {
+    const { draft } = ready;
+    if (draft.active.length === 0) {
       setError('Debes mantener al menos una modalidad activa.');
       return;
     }
-    if (code === 'AUTO_FIXED' && nextCodes.includes(code) && (!fixedPrice.trim() || Number(fixedPrice) <= 0)) {
-      setError('Indica una tarifa fija mayor a cero.');
-      return;
-    }
-    if (code === 'PER_PERSON' && nextCodes.includes(code) && (!personPrice.trim() || Number(personPrice) <= 0)) {
-      setError('Indica una tarifa por persona mayor a cero.');
-      return;
-    }
-
-    if (code === 'TABLE_FIXED' && nextCodes.includes(code) && (!tableFixedPrice.trim() || Number(tableFixedPrice) <= 0)) {
-      setError('Indica una tarifa fija de mesa mayor a cero.');
-      return;
-    }
-    if (code === 'TABLE_PER_PERSON' && nextCodes.includes(code) && (!tablePersonPrice.trim() || Number(tablePersonPrice) <= 0)) {
-      setError('Indica una tarifa por persona (mesa) mayor a cero.');
+    const missingPrice = reservationMethodsList.find((method) => {
+      if (!PAID_CODES.includes(method.backendCode) || !draft.active.includes(method.backendCode)) return false;
+      const raw = draft.prices[method.backendCode] ?? '';
+      const amount = Number(raw);
+      return !raw.trim() || !Number.isFinite(amount) || amount <= 0 || amount > MAX_PRICE;
+    });
+    if (missingPrice) {
+      setError(`Indica una tarifa mayor a $0 y de hasta $${MAX_PRICE.toLocaleString('es-MX')} para «${missingPrice.label}».`);
       return;
     }
 
-    setActiveCodes(nextCodes);
-
-    if (token) {
-      try {
-        await updateMethodsApi(
-          token,
-          restaurantId,
-          reservationMethodsList.map((m) => ({
-            codigo: m.backendCode,
-            activa: nextCodes.includes(m.backendCode),
-            importe: priceFor(m.backendCode),
-          })),
-        );
-        setSuccess('Modalidades actualizadas.');
-      } catch (err) {
-        setError(err instanceof ApiError ? err.message : 'Error al guardar modalidades.');
-      }
-    }
-  };
-
-  const savePrices = async () => {
-    setError('');
-    setSuccess('');
-    if ([fixedPrice, personPrice, tableFixedPrice, tablePersonPrice].some((v) => !v.trim() || Number(v) <= 0)) {
-      setError('Las tarifas deben ser mayores a cero.');
-      return;
-    }
+    setSaving(true);
     try {
       await updateMethodsApi(
         token,
         restaurantId,
-        reservationMethodsList.map((m) => ({
-          codigo: m.backendCode,
-          activa: activeCodes.includes(m.backendCode),
-          importe: priceFor(m.backendCode),
-        })),
+        reservationMethodsList.map((method) => {
+          const active = draft.active.includes(method.backendCode);
+          const paid = PAID_CODES.includes(method.backendCode);
+          return {
+            codigo: method.backendCode,
+            activa: active,
+            // Solo se envía la tarifa de las modalidades de pago activas; las demás conservan la guardada.
+            ...(paid && active ? { importe: Number(draft.prices[method.backendCode]) } : {}),
+          };
+        }),
       );
-      setSuccess('Tarifas actualizadas.');
+      // Lo enviado ya es lo guardado; la recarga solo confirma (si falla, no deja el borrador como pendiente).
+      setData((current) => (current ? { ...current, saved: draft } : current));
+      setSuccess('Tipos de reserva guardados.');
+      void load();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Error al guardar las tarifas.');
+      setError(describeApiError(err, 'No se pudieron guardar los tipos de reserva.'));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const prices: Record<string, { value: string; set: (value: string) => void; unit: string }> = {
-    AUTO_FIXED: { value: fixedPrice, set: setFixedPrice, unit: 'por reserva' },
-    PER_PERSON: { value: personPrice, set: setPersonPrice, unit: 'por persona' },
-    TABLE_FIXED: { value: tableFixedPrice, set: setTableFixedPrice, unit: 'por reserva' },
-    TABLE_PER_PERSON: { value: tablePersonPrice, set: setTablePersonPrice, unit: 'por persona' },
+  const discard = () => {
+    setError('');
+    setSuccess('');
+    setData((current) => (current ? { ...current, draft: current.saved } : current));
   };
-  const freeMethods = reservationMethodsList.filter((method) => !PAID_CODES.includes(method.backendCode));
-  const paidMethods = reservationMethodsList.filter((method) => PAID_CODES.includes(method.backendCode));
 
-  const renderMethod = (method: (typeof reservationMethodsList)[number]) => {
-    const isChecked = activeCodes.includes(method.backendCode);
-    const price = prices[method.backendCode];
+  const renderMethod = (method: (typeof reservationMethodsList)[number], draft: MethodsConfig) => {
+    const isChecked = draft.active.includes(method.backendCode);
+    const unit = PAID_UNITS[method.backendCode];
     const labelId = `method-${method.value}`;
     return (
       <li key={method.value} className="px-5 py-5">
@@ -1693,8 +1748,9 @@ function ReservationMethodsEditor({
             role="switch"
             aria-checked={isChecked}
             aria-labelledby={labelId}
+            disabled={saving}
             onClick={() => toggle(method.backendCode)}
-            className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${isChecked ? 'bg-brand-primary' : 'bg-gray-300'}`}
+            className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${isChecked ? 'bg-brand-primary' : 'bg-gray-300'}`}
           >
             <span
               aria-hidden="true"
@@ -1702,7 +1758,7 @@ function ReservationMethodsEditor({
             />
           </button>
         </div>
-        {isChecked && price && (
+        {isChecked && unit && (
           <label className="mt-4 flex items-center gap-3 text-sm text-gray-500">
             Tarifa
             <span className="flex h-11 w-44 items-center rounded-full border border-border bg-white px-5 focus-within:border-brand-primary">
@@ -1710,56 +1766,93 @@ function ReservationMethodsEditor({
               <input
                 type="number"
                 min={0}
-                max={100000}
+                max={MAX_PRICE}
                 step="0.01"
-                value={price.value}
-                onChange={(event) => price.set(event.target.value)}
+                placeholder="0.00"
+                aria-label={`Tarifa de ${method.label}`}
+                value={draft.prices[method.backendCode] ?? ''}
+                onChange={(event) => setPrice(method.backendCode, event.target.value)}
                 className="min-w-0 flex-1 bg-transparent text-sm text-brand-primary outline-none"
               />
               <span className="ml-2 text-xs text-gray-500">MXN</span>
             </span>
-            {price.unit}
+            {unit}
           </label>
         )}
       </li>
     );
   };
 
+  const freeMethods = reservationMethodsList.filter((method) => !PAID_CODES.includes(method.backendCode));
+  const paidMethods = reservationMethodsList.filter((method) => PAID_CODES.includes(method.backendCode));
+
   return (
     <section className="max-w-6xl pt-2">
       <h3 className="font-serif text-2xl font-medium">Tipos de reserva</h3>
       <p className="mb-10 mt-1 text-sm text-gray-500">
-        Activa las modalidades que tus comensales podrán elegir al reservar.
+        Activa las modalidades que tus comensales podrán elegir al reservar. Los cambios se aplican al pulsar
+        «Guardar cambios».
       </p>
 
       <Notices error={error} success={success} onDismiss={() => { setError(''); setSuccess(''); }} />
 
-      <div className="grid items-start gap-10 lg:grid-cols-2">
-        <div>
-          <h4 className="font-serif text-xl font-medium">Con pago</h4>
-          <p className="mb-4 mt-1 text-sm text-gray-500">Se cobra una tarifa al confirmar la reserva.</p>
-          <ul className="divide-y divide-border rounded-2xl border border-border bg-card">
-            {paidMethods.map(renderMethod)}
-          </ul>
-        </div>
-        <div>
-          <h4 className="font-serif text-xl font-medium">Sin costo</h4>
-          <p className="mb-4 mt-1 text-sm text-gray-500">El comensal reserva sin pagar.</p>
-          <ul className="divide-y divide-border rounded-2xl border border-border bg-card">
-            {freeMethods.map(renderMethod)}
-          </ul>
-          {PAID_CODES.some((code) => activeCodes.includes(code)) && (
+      {!ready ? (
+        loadError ? (
+          <div className="space-y-4">
+            <p role="alert" className="text-sm text-red-700">{loadError}</p>
             <button
               type="button"
-              onClick={savePrices}
-              className="mt-6 h-11 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black"
+              onClick={load}
+              className="h-11 rounded-full border border-border bg-white px-6 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300"
             >
-              Guardar tarifas
+              Reintentar
             </button>
-          )}
-        </div>
+          </div>
+        ) : (
+          <p className="text-sm text-gray-500">Cargando tipos de reserva…</p>
+        )
+      ) : (
+        <>
+          <div className="grid items-start gap-10 lg:grid-cols-2">
+            <div>
+              <h4 className="font-serif text-xl font-medium">Con pago</h4>
+              <p className="mb-4 mt-1 text-sm text-gray-500">
+                Se cobra una tarifa al confirmar la reserva. Indica la tarifa al activarla.
+              </p>
+              <ul className="divide-y divide-border rounded-2xl border border-border bg-card">
+                {paidMethods.map((method) => renderMethod(method, ready.draft))}
+              </ul>
+            </div>
+            <div>
+              <h4 className="font-serif text-xl font-medium">Sin costo</h4>
+              <p className="mb-4 mt-1 text-sm text-gray-500">El comensal reserva sin pagar.</p>
+              <ul className="divide-y divide-border rounded-2xl border border-border bg-card">
+                {freeMethods.map((method) => renderMethod(method, ready.draft))}
+              </ul>
+            </div>
+          </div>
 
-      </div>
+          <div className="mt-8 flex flex-wrap items-center justify-end gap-3 border-t border-border pt-6">
+            {dirty && <p className="mr-auto text-sm text-amber-700">Tienes cambios sin guardar.</p>}
+            <button
+              type="button"
+              onClick={discard}
+              disabled={!dirty || saving}
+              className="h-11 rounded-full border border-border bg-white px-6 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Descartar
+            </button>
+            <button
+              type="button"
+              onClick={save}
+              disabled={!dirty || saving}
+              className="h-11 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {saving ? 'Guardando…' : 'Guardar cambios'}
+            </button>
+          </div>
+        </>
+      )}
     </section>
   );
 }

@@ -30,6 +30,9 @@ Agrega una fila a la tabla de la versión activa (o crea una nueva sección si i
 
 | Fecha | Tipo | Área | Descripción | Archivos clave |
 |---|---|---|---|---|
+| 2026-12-06 | `fix` | `admin` | Horario: al activar un día cerrado se proponen las horas de otro día abierto (o 12:00–22:00) en vez de 00:00–00:00, que la API rechaza; los rangos inválidos se marcan en su fila y se validan antes de enviar | `AdminView.tsx` |
+| 2026-12-06 | `fix` | `admin` | Tipos de reserva pasa a borrador con «Guardar cambios» y «Descartar»: ya no queda un interruptor activado si la API lo rechaza, las modalidades de pago exigen una tarifa escrita por el admin (sin valores por defecto) y la carga muestra estado y reintento en vez de valores inventados | `AdminView.tsx` |
+| 2026-12-06 | `feat` | `app` | `describeApiError` incluye en el mensaje el motivo que la API envía en `details` (antes solo se veía «Revisa los datos ingresados»); se usa en horario y tipos de reserva | `client.ts`, `AdminView.tsx` |
 | 2026-12-06 | `fix` | `admin` | Al arrastrar mesas y áreas en el plano se espera la respuesta de la API: si rechaza el cambio (p. ej. 409 al cambiar de área una mesa con reservas futuras) el plano vuelve al último estado confirmado y se muestra el error; antes el fallo se ignoraba | `AdminView.tsx` |
 | 2026-12-06 | `fix` | `admin` | Un clic sobre una mesa o área sin arrastrar (menos de 4 px) ya no envía cambios a la API; antes podía cambiar la mesa de área. Si el navegador cancela el gesto, se deshace el movimiento | `AdminView.tsx` |
 | 2026-12-06 | `fix` | `admin` | «Eliminar restaurante» se reemplaza por «Despublicar restaurante» (`PATCH activo: false`, con confirmación): antes solo lo quitaba de la pantalla y reaparecía al recargar, porque la API no permite borrar restaurantes. «Publicar restaurante» solo se muestra en borradores; se retira «Publicar cambios», que no guardaba nada | `AdminView.tsx` |

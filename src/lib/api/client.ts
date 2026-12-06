@@ -13,6 +13,16 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Texto para mostrar al usuario. En errores de validación la API pone un mensaje
+ * genérico («Revisa los datos ingresados») y el motivo real en `details`; aquí se unen.
+ */
+export function describeApiError(error: unknown, fallback: string): string {
+  if (!(error instanceof ApiError)) return fallback;
+  const details = [...new Set((error.details ?? []).map((detail) => detail.mensaje).filter(Boolean))];
+  return details.length > 0 ? `${error.message}: ${details.join('; ')}.` : error.message;
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit & { token?: string | null } = {},
