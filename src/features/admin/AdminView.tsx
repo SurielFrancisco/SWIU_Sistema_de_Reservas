@@ -1182,6 +1182,10 @@ function Editor({
                 floor={floor}
                 onRemoveTable={removeSelectedTable}
                 onFloorChange={onFloorChange}
+                onError={(message) => {
+                  setEditorSuccess('');
+                  setEditorError(message);
+                }}
               />
             )}
           </div>
@@ -1760,21 +1764,34 @@ function ReservationMethodsEditor({
   );
 }
 
+/** Distancia mínima (px) para considerar que el puntero arrastra y no solo hace clic. */
+const DRAG_THRESHOLD_PX = 4;
+
+type TableSnapshot = Pick<TableInfo, 'position' | 'areaId' | 'area'>;
+type AreaSnapshot = Partial<Pick<RestaurantArea, 'position' | 'size'>>;
+
 function Canvas({
   restaurantId,
   token,
   floor,
   onRemoveTable,
   onFloorChange,
+  onError,
 }: {
   restaurantId: string;
   token: string;
   floor: FloorLayout;
   onRemoveTable: (tableId: string) => void;
   onFloorChange: (floorId: string, update: (floor: FloorLayout) => FloorLayout) => void;
+  /** Se llama cuando la API rechaza un movimiento; el plano ya se revirtió. */
+  onError: (message: string) => void;
 }) {
   const dispatch = useAppDispatch();
   const ref = useRef<HTMLDivElement>(null);
+  // Guardados en curso por mesa/área: el último valor confirmado por la API y el
+  // número del arrastre más reciente. Si un guardado falla, se vuelve al último valor
+  // confirmado, salvo que haya un arrastre posterior (su resultado es el que manda).
+  const pending = useRef(new Map<string, { sequence: number; confirmed: unknown }>());
 
   const point = (event: PointerEvent) => {
     const box = ref.current!.getBoundingClientRect();
@@ -1784,65 +1801,98 @@ function Canvas({
     };
   };
 
+  const applyTable = (tableId: string, changes: TableSnapshot) => {
+    dispatch(moveTable({ restaurantId, floorId: floor.id, tableId, ...changes }));
+    onFloorChange(floor.id, (currentFloor) => ({
+      ...currentFloor,
+      tables: currentFloor.tables.map((item) => (item.id === tableId ? { ...item, ...changes } : item)),
+    }));
+  };
+
+  const applyArea = (areaId: string, changes: AreaSnapshot) => {
+    dispatch(updateArea({ restaurantId, floorId: floor.id, areaId, changes }));
+    onFloorChange(floor.id, (currentFloor) => ({
+      ...currentFloor,
+      areas: currentFloor.areas?.map((item) => (item.id === areaId ? { ...item, ...changes } : item)),
+    }));
+  };
+
+  /**
+   * Guarda en la API lo que ya se ve en pantalla. Antes el resultado se ignoraba
+   * (`void`): si la API lo rechazaba (p. ej. 409 al cambiar de área una mesa con
+   * reservas futuras), el plano mostraba algo que no estaba guardado.
+   */
+  async function persist<T>(
+    key: string,
+    origin: T,
+    applied: T,
+    request: () => Promise<unknown>,
+    revert: (to: T) => void,
+    failureMessage: string,
+  ) {
+    if (!token) return;
+    const previous = pending.current.get(key);
+    const sequence = (previous?.sequence ?? 0) + 1;
+    pending.current.set(key, { sequence, confirmed: previous ? previous.confirmed : origin });
+    try {
+      await request();
+      const current = pending.current.get(key);
+      if (!current) return;
+      if (current.sequence === sequence) pending.current.delete(key);
+      else current.confirmed = applied;
+    } catch (err) {
+      const current = pending.current.get(key);
+      if (!current || current.sequence !== sequence) return;
+      pending.current.delete(key);
+      revert(current.confirmed as T);
+      onError(err instanceof ApiError ? err.message : failureMessage);
+    }
+  }
+
+  const areaAt = (position: TableInfo['position']) =>
+    floor.areas?.find((area) =>
+      position.x >= area.position.x
+      && position.x <= area.position.x + area.size.width
+      && position.y >= area.position.y
+      && position.y <= area.position.y + area.size.height,
+    );
+
   const moveTableFrom = (table: TableInfo, event: React.PointerEvent<HTMLButtonElement>) => {
     event.preventDefault();
+    const origin: TableSnapshot = { position: table.position, areaId: table.areaId, area: table.area };
     let latestPosition = table.position;
-    const move = (pointer: PointerEvent) => {
-      const position = point(pointer);
-      latestPosition = {
-        x: Math.max(4, Math.min(96, position.x)),
-        y: Math.max(5, Math.min(95, position.y)),
-      };
-      dispatch(
-        moveTable({
-          restaurantId,
-          floorId: floor.id,
-          tableId: table.id,
+    trackDrag(event, {
+      move: (pointer) => {
+        const position = point(pointer);
+        latestPosition = {
+          x: Math.max(4, Math.min(96, position.x)),
+          y: Math.max(5, Math.min(95, position.y)),
+        };
+        applyTable(table.id, { position: latestPosition });
+      },
+      drop: () => {
+        const destination = areaAt(latestPosition);
+        const newArea = destination && destination.id !== table.areaId ? destination : undefined;
+        const applied: TableSnapshot = {
           position: latestPosition,
-        }),
-      );
-      onFloorChange(floor.id, (currentFloor) => ({
-        ...currentFloor,
-        tables: currentFloor.tables.map((item) =>
-          item.id === table.id ? { ...item, position: latestPosition } : item,
-        ),
-      }));
-    };
-    bindPointer(move, () => {
-      const destination = floor.areas?.find((area) =>
-        latestPosition.x >= area.position.x
-        && latestPosition.x <= area.position.x + area.size.width
-        && latestPosition.y >= area.position.y
-        && latestPosition.y <= area.position.y + area.size.height,
-      );
-      const nextAreaId = destination?.id ?? table.areaId;
-
-      if (destination && destination.id !== table.areaId) {
-        dispatch(
-          moveTable({
-            restaurantId,
-            floorId: floor.id,
-            tableId: table.id,
-            position: latestPosition,
-            areaId: destination.id,
-            area: destination.name,
+          areaId: newArea?.id ?? table.areaId,
+          area: newArea?.name ?? table.area,
+        };
+        if (newArea) applyTable(table.id, applied);
+        void persist(
+          `table:${table.id}`,
+          origin,
+          applied,
+          () => updateTableApi(token, table.id, {
+            posX: latestPosition.x,
+            posY: latestPosition.y,
+            ...(newArea ? { areaId: newArea.id } : {}),
           }),
+          (to) => applyTable(table.id, to),
+          `No se pudo guardar la posición de la mesa ${table.label}.`,
         );
-        onFloorChange(floor.id, (currentFloor) => ({
-          ...currentFloor,
-          tables: currentFloor.tables.map((item) =>
-            item.id === table.id ? { ...item, areaId: destination.id, area: destination.name } : item,
-          ),
-        }));
-      }
-
-      if (token) {
-        void updateTableApi(token, table.id, {
-          posX: latestPosition.x,
-          posY: latestPosition.y,
-          ...(nextAreaId !== table.areaId ? { areaId: nextAreaId } : {}),
-        });
-      }
+      },
+      cancel: () => applyTable(table.id, origin),
     });
   };
 
@@ -1852,36 +1902,25 @@ function Canvas({
     const start = point(event.nativeEvent);
     const origin = area.position;
     let latestPosition = origin;
-    const move = (pointer: PointerEvent) => {
-      const now = point(pointer);
-      latestPosition = {
-        x: Math.max(0, Math.min(100 - area.size.width, origin.x + now.x - start.x)),
-        y: Math.max(0, Math.min(100 - area.size.height, origin.y + now.y - start.y)),
-      };
-      dispatch(
-        updateArea({
-          restaurantId,
-          floorId: floor.id,
-          areaId: area.id,
-          changes: {
-            position: latestPosition,
-          },
-        }),
-      );
-      onFloorChange(floor.id, (currentFloor) => ({
-        ...currentFloor,
-        areas: currentFloor.areas?.map((item) =>
-          item.id === area.id ? { ...item, position: latestPosition } : item,
+    trackDrag(event, {
+      move: (pointer) => {
+        const now = point(pointer);
+        latestPosition = {
+          x: Math.max(0, Math.min(100 - area.size.width, origin.x + now.x - start.x)),
+          y: Math.max(0, Math.min(100 - area.size.height, origin.y + now.y - start.y)),
+        };
+        applyArea(area.id, { position: latestPosition });
+      },
+      drop: () =>
+        void persist(
+          `area-position:${area.id}`,
+          origin,
+          latestPosition,
+          () => updateAreaApi(token, area.id, { posX: latestPosition.x, posY: latestPosition.y }),
+          (to) => applyArea(area.id, { position: to }),
+          `No se pudo guardar la posición del área ${area.name}.`,
         ),
-      }));
-    };
-    bindPointer(move, () => {
-      if (token) {
-        void updateAreaApi(token, area.id, {
-          posX: latestPosition.x,
-          posY: latestPosition.y,
-        });
-      }
+      cancel: () => applyArea(area.id, { position: origin }),
     });
   };
 
@@ -1891,47 +1930,60 @@ function Canvas({
     const start = point(event.nativeEvent);
     const origin = area.size;
     let latestSize = origin;
-    const move = (pointer: PointerEvent) => {
-      const now = point(pointer);
-      latestSize = {
-        width: Math.max(10, Math.min(100 - area.position.x, origin.width + now.x - start.x)),
-        height: Math.max(10, Math.min(100 - area.position.y, origin.height + now.y - start.y)),
-      };
-      dispatch(
-        updateArea({
-          restaurantId,
-          floorId: floor.id,
-          areaId: area.id,
-          changes: {
-            size: latestSize,
-          },
-        }),
-      );
-      onFloorChange(floor.id, (currentFloor) => ({
-        ...currentFloor,
-        areas: currentFloor.areas?.map((item) =>
-          item.id === area.id ? { ...item, size: latestSize } : item,
+    trackDrag(event, {
+      move: (pointer) => {
+        const now = point(pointer);
+        latestSize = {
+          width: Math.max(10, Math.min(100 - area.position.x, origin.width + now.x - start.x)),
+          height: Math.max(10, Math.min(100 - area.position.y, origin.height + now.y - start.y)),
+        };
+        applyArea(area.id, { size: latestSize });
+      },
+      drop: () =>
+        void persist(
+          `area-size:${area.id}`,
+          origin,
+          latestSize,
+          () => updateAreaApi(token, area.id, { ancho: latestSize.width, alto: latestSize.height }),
+          (to) => applyArea(area.id, { size: to }),
+          `No se pudo guardar el tamaño del área ${area.name}.`,
         ),
-      }));
-    };
-    bindPointer(move, () => {
-      if (token) {
-        void updateAreaApi(token, area.id, {
-          ancho: latestSize.width,
-          alto: latestSize.height,
-        });
-      }
+      cancel: () => applyArea(area.id, { size: origin }),
     });
   };
 
-  const bindPointer = (move: (event: PointerEvent) => void, onEnd: () => void) => {
-    const end = () => {
+  /**
+   * Sigue el puntero hasta soltarlo. El arrastre empieza solo al superar
+   * DRAG_THRESHOLD_PX: un clic sin mover no cambia nada ni llama a la API (antes
+   * enviaba un PATCH y podía pasar la mesa a otra área). Si el navegador cancela el
+   * gesto, se deshace lo movido.
+   */
+  const trackDrag = (
+    start: { clientX: number; clientY: number },
+    handlers: { move: (event: PointerEvent) => void; drop: () => void; cancel: () => void },
+  ) => {
+    let dragging = false;
+    const move = (event: PointerEvent) => {
+      if (!dragging && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < DRAG_THRESHOLD_PX) return;
+      dragging = true;
+      handlers.move(event);
+    };
+    const stop = () => {
       window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', end);
-      onEnd();
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+    };
+    const up = () => {
+      stop();
+      if (dragging) handlers.drop();
+    };
+    const cancel = () => {
+      stop();
+      if (dragging) handlers.cancel();
     };
     window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', end);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
   };
 
   return (

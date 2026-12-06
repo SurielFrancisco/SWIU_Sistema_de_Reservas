@@ -30,6 +30,8 @@ Agrega una fila a la tabla de la versión activa (o crea una nueva sección si i
 
 | Fecha | Tipo | Área | Descripción | Archivos clave |
 |---|---|---|---|---|
+| 2026-12-06 | `fix` | `admin` | Al arrastrar mesas y áreas en el plano se espera la respuesta de la API: si rechaza el cambio (p. ej. 409 al cambiar de área una mesa con reservas futuras) el plano vuelve al último estado confirmado y se muestra el error; antes el fallo se ignoraba | `AdminView.tsx` |
+| 2026-12-06 | `fix` | `admin` | Un clic sobre una mesa o área sin arrastrar (menos de 4 px) ya no envía cambios a la API; antes podía cambiar la mesa de área. Si el navegador cancela el gesto, se deshace el movimiento | `AdminView.tsx` |
 | 2026-12-06 | `fix` | `admin` | «Eliminar restaurante» se reemplaza por «Despublicar restaurante» (`PATCH activo: false`, con confirmación): antes solo lo quitaba de la pantalla y reaparecía al recargar, porque la API no permite borrar restaurantes. «Publicar restaurante» solo se muestra en borradores; se retira «Publicar cambios», que no guardaba nada | `AdminView.tsx` |
 | 2026-12-06 | `fix` | `admin` | El campo «Límite de mesas» muestra el límite del restaurante seleccionado; antes conservaba el del restaurante anterior y «Guardar» lo escribía en el nuevo | `AdminView.tsx` |
 | 2026-12-06 | `fix` | `reception` | La consola consulta las reservas de un día (hoy por defecto, en la zona del restaurante) con selector de fecha, e incluye las que siguen en el salón; antes recibía las 100 más antiguas y las de hoy podían no aparecer. Las horas se muestran en la zona del restaurante | `ReceptionView.tsx`, `reservations.ts`, `date.ts` |
