@@ -136,6 +136,7 @@ export function mapManagedRestaurant(api: ApiRestaurant, ownerEmail: string, ima
     tableCount: api.limiteMesas ?? api.pisos?.reduce((total, floor) => total + floor.areas.reduce((count, area) => count + area.mesas.length, 0), 0),
     layout: mapLayout(api),
     schedule,
+    timeZone: api.zonaHoraria,
   };
 }
 

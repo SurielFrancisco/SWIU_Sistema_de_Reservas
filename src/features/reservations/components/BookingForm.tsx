@@ -3,13 +3,13 @@ import { Calendar, Clock, Users, Check, CheckCircle2 } from "lucide-react";
 import { useLocation } from "react-router-dom";
 import { getRestaurantLayout } from "@/features/restaurants/repository";
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
-import { getLocalDate, getNextReservationSlot } from "@/lib/date";
+import { getNextSlotInTimeZone, getZonedMoment, timeToMinutes, weekdayOf } from "@/lib/date";
 import { addReservation, selectTable, setDateTime, setDuration, setGuests, setReservationMethod, setReservationZone } from "../store/reservationsSlice";
 import { isTableReserved } from "../selectors";
 import LoginRequiredModal from "./LoginRequiredModal";
 import PaymentModal from "./PaymentModal";
 import ConfirmReservationModal from "./ConfirmReservationModal";
-import type { ReservationMethod, RestaurantLayout, RestaurantSchedule, TableInfo, Weekday } from '@/features/restaurants/types';
+import type { ReservationMethod, RestaurantHours, RestaurantLayout, RestaurantSchedule, TableInfo, Weekday } from '@/features/restaurants/types';
 import { ApiError } from '@/lib/api/client';
 import { createReservation, getAvailability } from '@/lib/api/reservations';
 import { getReservationMethods } from '@/lib/api/restaurants';
@@ -40,11 +40,28 @@ const defaultSchedule: RestaurantSchedule = {
   sunday: { enabled: true, open: '00:00', close: '23:30' },
 };
 
+/**
+ * Horas de inicio que la API acepta: dentro del horario del día, terminando a más tardar
+ * al cierre (inicio + duración ≤ cierre) y no anteriores a `minimum`.
+ * `minimum === null` significa que hoy ya no queda ningún horario.
+ * Antes se ofrecía hasta la hora exacta de cierre y se ignoraba la duración.
+ */
+function validStartTimes(hours: RestaurantHours | undefined, duration: number, minimum: string | null | undefined) {
+  if (!hours?.enabled || minimum === null) return [];
+  const open = timeToMinutes(hours.open);
+  const close = timeToMinutes(hours.close);
+  return TIME_OPTIONS.filter((option) => {
+    const start = timeToMinutes(option.value);
+    return start >= open && start + duration <= close && (!minimum || option.value >= minimum);
+  });
+}
+
 export default function BookingForm({
   restaurantId,
   restaurantName,
   layout: suppliedLayout,
   schedule: suppliedSchedule,
+  timeZone,
   onAvailabilityChecked,
   onReservationCreated,
 }: {
@@ -52,6 +69,8 @@ export default function BookingForm({
   restaurantName?: string;
   layout?: RestaurantLayout;
   schedule?: RestaurantSchedule;
+  /** Zona horaria del restaurante; sin ella se usa la del navegador. */
+  timeZone?: string | null;
   onAvailabilityChecked?: (tableIds: string[] | null) => void;
   onReservationCreated?: () => void;
 }) {
@@ -199,18 +218,44 @@ export default function BookingForm({
     };
   }, [auth.token, draft.date, draft.time, draft.durationMinutes, draft.guests, onAvailabilityChecked, restaurantId]);
 
-  const today = getLocalDate();
-  const nextSlot = getNextReservationSlot();
+  // «Hoy» y «ahora» en la zona del restaurante, que es donde la API valida la reserva.
+  const now = getZonedMoment(timeZone);
+  const today = now.date;
+  const nextSlot = getNextSlotInTimeZone(timeZone);
   const minimumTime =
     draft.date === today
       ? nextSlot.date === today
         ? nextSlot.time
-        : '24:00'
+        : null
       : undefined;
-  const selectedDay = weekdayByNumber[new Date(`${draft.date}T12:00:00`).getDay()];
+  const selectedDay = weekdayByNumber[weekdayOf(draft.date)];
   const daySchedule = schedule[selectedDay];
   const isClosedDay = !daySchedule?.enabled;
-  const reservationTimes = TIME_OPTIONS.filter((time) => !daySchedule || (time.value >= daySchedule.open && time.value <= daySchedule.close));
+  const reservationTimes = useMemo(
+    () => validStartTimes(daySchedule, draft.durationMinutes, minimumTime),
+    [daySchedule, draft.durationMinutes, minimumTime],
+  );
+  const noTimesMessage = isClosedDay
+    ? null
+    : reservationTimes.length > 0
+      ? null
+      : draft.date === today
+        ? 'Ya no quedan horarios para hoy. Elige otra fecha.'
+        : `No hay horarios que permitan una reserva de ${draft.durationMinutes} min este día. Prueba con una duración menor u otra fecha.`;
+
+  // Mantiene el borrador en una fecha y hora válidas. Antes, si la hora guardada no estaba
+  // entre las opciones (p. ej. al llegar el horario real), el selector mostraba otra y la
+  // disponibilidad se consultaba con la hora oculta.
+  useEffect(() => {
+    if (draft.date < today) {
+      dispatch(setDateTime({ date: today, time: draft.time }));
+      return;
+    }
+    if (reservationTimes.length === 0 || reservationTimes.some((option) => option.value === draft.time)) return;
+    const closest =
+      reservationTimes.find((option) => option.value >= draft.time) ?? reservationTimes[reservationTimes.length - 1];
+    dispatch(setDateTime({ date: draft.date, time: closest.value }));
+  }, [dispatch, draft.date, draft.time, reservationTimes, today]);
 
   const [showLoginPrompt, setShowLoginPrompt] = useState(false);
   const [showPayment, setShowPayment] = useState(false);
@@ -256,19 +301,10 @@ export default function BookingForm({
   ]);
 
   const handleDateChange = (date: string) => {
-    if (date === today && nextSlot.date !== today) {
-      setReservationError(null);
-      dispatch(setDateTime(nextSlot));
-      return;
-    }
-
-    const dateSchedule = schedule[weekdayByNumber[new Date(`${date}T12:00:00`).getDay()]];
-    const time =
-      date === today && nextSlot.date === today && draft.time < nextSlot.time
-        ? nextSlot.time
-        : dateSchedule?.enabled && draft.time >= dateSchedule.open && draft.time <= dateSchedule.close ? draft.time : dateSchedule?.open ?? draft.time;
+    if (!date) return;
     setReservationError(null);
-    dispatch(setDateTime({ date, time }));
+    // La hora se ajusta sola a la válida más cercana de ese día (efecto de arriba).
+    dispatch(setDateTime({ date, time: draft.time }));
   };
 
   const handleTimeChange = (time: string) => {
@@ -281,12 +317,10 @@ export default function BookingForm({
     dispatch(setReservationMethod(method));
   };
 
+  // Se compara con «ahora» en la zona del restaurante (antes, en la del navegador).
   const isReservationInPast = () => {
-    const reservationStart = new Date(`${draft.date}T${draft.time}`);
-    return (
-      Number.isNaN(reservationStart.getTime()) ||
-      reservationStart.getTime() <= Date.now()
-    );
+    const current = getZonedMoment(timeZone);
+    return draft.date < current.date || (draft.date === current.date && draft.time <= current.time);
   };
 
   const completeReservation = async () => {
@@ -405,16 +439,15 @@ export default function BookingForm({
                 paddingRight: '2.75rem'
               }}
             >
-              {reservationTimes.map((time) => {
-                const isDisabled = minimumTime ? time.value < minimumTime : false;
-                return (
-                  <option key={time.value} value={time.value} disabled={isDisabled}>
-                    {time.label}
-                  </option>
-                );
-              })}
+              {reservationTimes.length === 0 && <option value={draft.time}>Sin horarios</option>}
+              {reservationTimes.map((time) => (
+                <option key={time.value} value={time.value}>
+                  {time.label}
+                </option>
+              ))}
             </select>
             {isClosedDay && <p className="text-xs font-medium text-amber-700">El restaurante no recibe reservaciones este día.</p>}
+            {noTimesMessage && <p className="text-xs font-medium text-amber-700">{noTimesMessage}</p>}
             {!isClosedDay && daySchedule && <p className="text-xs text-gray-500">Horario: {daySchedule.open} a {daySchedule.close}</p>}
           </div>
         </div>

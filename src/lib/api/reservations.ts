@@ -1,6 +1,7 @@
 import type { ReservationDetails } from '@/features/reservations/types';
 import type { ReservationMethod } from '@/features/restaurants/types';
 import { apiFetch } from './client';
+import { getZonedMoment } from '@/lib/date';
 
 const methodMap: Record<ReservationMethod, 'AUTO_FREE' | 'ZONE_FREE' | 'TABLE_FREE' | 'AUTO_FIXED' | 'PER_PERSON' | 'TABLE_FIXED' | 'TABLE_PER_PERSON'> = {
   'automatic-free': 'AUTO_FREE',
@@ -25,18 +26,21 @@ interface ApiReservation {
   estado: string;
   nombreInvitado?: string | null;
   cliente?: { id: string; nombre: string; email: string } | null;
+  restaurante?: { id: string; nombre: string; zonaHoraria?: string };
   condiciones?: { modalidad?: string };
   mesas: Array<{ mesaId: string; mesa?: { etiqueta: string } }>;
 }
 
 export type StaffReservation = ApiReservation;
 
-const formatDate = (value: string) => {
-  const date = new Date(value);
-  return {
-    date: new Intl.DateTimeFormat('en-CA').format(date),
-    time: new Intl.DateTimeFormat('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false }).format(date),
-  };
+/**
+ * Fecha y hora locales del restaurante. Antes se usaba la zona del navegador: con el
+ * dispositivo en otra zona, «Mis reservas» mostraba otra hora (u otro día).
+ * Sin `zonaHoraria` en la respuesta (API anterior), se usa la del navegador.
+ */
+const formatDate = (value: string, timeZone?: string) => {
+  const moment = getZonedMoment(timeZone, new Date(value));
+  return { date: moment.date, time: moment.time };
 };
 
 const statusMap: Record<string, ReservationDetails['status']> = {
@@ -49,7 +53,7 @@ const statusMap: Record<string, ReservationDetails['status']> = {
 };
 
 export function mapReservation(api: ApiReservation): ReservationDetails {
-  const formatted = formatDate(api.inicio);
+  const formatted = formatDate(api.inicio, api.restaurante?.zonaHoraria);
   const backendMethod = api.condiciones?.modalidad;
   const reservationMethod = (Object.keys(methodMap) as ReservationMethod[]).find(
     (method) => methodMap[method] === backendMethod,

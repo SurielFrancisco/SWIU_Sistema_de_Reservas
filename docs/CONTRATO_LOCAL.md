@@ -34,6 +34,11 @@ Este documento registra las rutas que consume el frontend durante la iteración 
 | Cancelación por staff | `POST /reservations/:id/cancel` | Sí (ADMIN/RECEP) | `{ motivo }` (obligatorio) | `{ reserva }` | `ReceptionView` |
 | Reserva presencial (walk-in) | `POST /restaurants/:id/reservations` | Sí (ADMIN/RECEP) | `{ nombre, personas, mesaIds, duracion? }` | `{ reserva }` | `ReceptionView` |
 
+## Zona horaria
+
+- Las respuestas con reservas incluyen `restaurante: { id, nombre, zonaHoraria }` (rama del backend `fix/zona-horaria-en-reservas`). El frontend muestra `inicio` en esa zona; si falta (API anterior), usa la del navegador.
+- «Hoy», la hora mínima para reservar, el día de la semana del horario y el horario de acceso del personal se calculan en la `zonaHoraria` del restaurante (`getZonedMoment` en `lib/date.ts`).
+
 ## Reglas de interfaz integradas
 
 - **Catálogo:** Sin fallbacks a listas ficticias; gestión de estados de carga, vacío y reintento.

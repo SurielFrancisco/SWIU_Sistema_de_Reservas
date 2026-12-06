@@ -10,6 +10,7 @@ import UserMenu from '@/features/auth/components/UserMenu';
 import type { Restaurant, RestaurantLayout, RestaurantSchedule, Weekday } from '@/features/restaurants/types';
 import { getPublicRestaurant, getRestaurant, mapLayout, mapRestaurant, mapSchedule } from '@/lib/api/restaurants';
 import BrandLogo from '@/components/BrandLogo';
+import { getZonedMoment } from '@/lib/date';
 
 export default function BookingView() {
   const { id } = useParams();
@@ -18,6 +19,8 @@ export default function BookingView() {
   const [apiLayout, setApiLayout] = useState<RestaurantLayout>();
   const [apiSchedule, setApiSchedule] = useState<RestaurantSchedule>();
   const [restaurantInfo, setRestaurantInfo] = useState<Restaurant>();
+  // Zona horaria del restaurante: el horario y «hoy» se evalúan en ella, no en la del navegador.
+  const [timeZone, setTimeZone] = useState<string | null>(null);
   const restaurantName = restaurantInfo?.name;
   const [activeTab, setActiveTab] = useState<'mapa' | 'reservas'>('mapa');
   const [availableTableIds, setAvailableTableIds] = useState<string[] | null>(null);
@@ -30,6 +33,7 @@ export default function BookingView() {
         setApiLayout(mapLayout(restaurante));
         setApiSchedule(mapSchedule(restaurante));
         setRestaurantInfo(mapRestaurant(restaurante));
+        setTimeZone(restaurante.zonaHoraria ?? null);
       })
       .catch(() => {
         setApiLayout(undefined);
@@ -40,7 +44,7 @@ export default function BookingView() {
   const layout = apiLayout ?? managedLayout;
 
   const weekdayKeys: Weekday[] = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-  const todayHours = apiSchedule?.[weekdayKeys[new Date().getDay()]];
+  const todayHours = apiSchedule?.[weekdayKeys[getZonedMoment(timeZone).weekday]];
   const todayLabel = !apiSchedule
     ? null
     : todayHours?.enabled
@@ -195,6 +199,7 @@ export default function BookingView() {
                     restaurantName={restaurantName}
                     layout={layout}
                     schedule={apiSchedule}
+                    timeZone={timeZone}
                     onAvailabilityChecked={setAvailableTableIds}
                     onReservationCreated={() => {
                       if (!id) return;

@@ -1,4 +1,5 @@
 import type { ManagedRestaurant, RestaurantHours, RestaurantSchedule, Weekday } from '@/features/restaurants/types';
+import { getZonedMoment, timeToMinutes } from '@/lib/date';
 
 const DEFAULT_SCHEDULE: RestaurantSchedule = {
   monday: { enabled: true, open: '12:00', close: '22:00' },
@@ -18,36 +19,36 @@ export function getRestaurantSchedule(restaurant?: ManagedRestaurant): Restauran
     : DEFAULT_SCHEDULE;
 }
 
-function toMinutes(value: string): number {
-  const [hours, minutes] = value.split(':').map(Number);
-  return hours * 60 + minutes;
-}
-
-export function isWithinRestaurantHours(hours: RestaurantHours, date = new Date()): boolean {
+/** ¿Está abierto a esta hora local del restaurante (minutos desde medianoche)? */
+export function isWithinRestaurantHours(hours: RestaurantHours, minutes: number): boolean {
   if (!hours.enabled) return false;
 
-  const currentMinutes = date.getHours() * 60 + date.getMinutes();
-  const openingMinutes = toMinutes(hours.open);
-  const closingMinutes = toMinutes(hours.close);
+  const openingMinutes = timeToMinutes(hours.open);
+  const closingMinutes = timeToMinutes(hours.close);
 
   if (closingMinutes > openingMinutes) {
-    return currentMinutes >= openingMinutes && currentMinutes < closingMinutes;
+    return minutes >= openingMinutes && minutes < closingMinutes;
   }
 
-  return currentMinutes >= openingMinutes || currentMinutes < closingMinutes;
+  return minutes >= openingMinutes || minutes < closingMinutes;
 }
 
+/**
+ * El día y la hora se toman en la zona del restaurante (antes, en la del navegador:
+ * con el dispositivo en otra zona, el personal quedaba fuera o dentro del horario por error).
+ */
 export function isRestaurantOpen(restaurant: ManagedRestaurant | undefined, date = new Date()): boolean {
   if (!restaurant) return false;
   const schedule = getRestaurantSchedule(restaurant);
-  return isWithinRestaurantHours(schedule[WEEKDAYS[date.getDay()]], date);
+  const now = getZonedMoment(restaurant.timeZone, date);
+  return isWithinRestaurantHours(schedule[WEEKDAYS[now.weekday]], now.minutes);
 }
 
 export function getRestaurantHoursMessage(restaurant?: ManagedRestaurant, date = new Date()): string {
   if (!restaurant) return 'No se encontró el restaurante asignado.';
 
   const schedule = getRestaurantSchedule(restaurant);
-  const hours = schedule[WEEKDAYS[date.getDay()]];
+  const hours = schedule[WEEKDAYS[getZonedMoment(restaurant.timeZone, date).weekday]];
   if (!hours.enabled) return 'El restaurante está cerrado hoy.';
   return `El acceso está disponible de ${hours.open} a ${hours.close}.`;
 }

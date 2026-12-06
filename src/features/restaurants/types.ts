@@ -76,5 +76,7 @@ export interface ManagedRestaurant extends Restaurant {
   layout: RestaurantLayout;
   tableCount?: number;
   schedule?: RestaurantSchedule;
+  /** Zona horaria IANA del restaurante (p. ej. `America/Mexico_City`). */
+  timeZone?: string;
   reservationMethods?: ReservationMethod[];
 }
