@@ -533,14 +533,14 @@ export default function BookingForm({
         )}
 
         {selectedTableInfo && (
-          <div className="mb-6 p-4 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-xl text-sm font-medium flex items-center gap-2">
-            <Check className="w-4 h-4" />
+          <div className="mb-6 flex items-center gap-2 text-sm font-medium text-emerald-800">
+            <Check className="h-4 w-4 shrink-0" />
             Mesa {selectedTableInfo.label} seleccionada.
           </div>
         )}
 
         {confirmedTable && (
-          <div className="mb-6 flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+          <div className="mb-6 flex items-start gap-2 text-sm text-emerald-900">
             <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
             <div>
               <p className="font-medium">Reserva confirmada</p>
@@ -552,7 +552,7 @@ export default function BookingForm({
         )}
 
         {reservationError && (
-          <div role="alert" className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-800">
+          <div role="alert" className="mb-6 text-sm font-medium text-red-700">
             {reservationError}
           </div>
         )}
@@ -561,7 +561,7 @@ export default function BookingForm({
           <p role="status" className="mb-4 text-center text-xs text-gray-500">Comprobando disponibilidad…</p>
         )}
         {availabilityMessage && !isCheckingAvailability && (
-          <div role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          <div role="status" className="mb-4 text-sm text-amber-800">
             {availabilityMessage}
           </div>
         )}

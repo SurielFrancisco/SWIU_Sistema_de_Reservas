@@ -189,11 +189,7 @@ export default function PlanEditor({
 
   return (
     <section aria-label="Plano del piso" className="min-w-0">
-      <div
-        className={`mb-3 flex flex-wrap items-center gap-3 rounded-2xl border px-4 py-3 ${
-          editing ? 'border-brand-primary bg-white' : 'border-border bg-white'
-        }`}
-      >
+      <div className="mb-4 flex flex-wrap items-center gap-3">
         {!editing ? (
           <>
             <Lock className="h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />
@@ -230,7 +226,7 @@ export default function PlanEditor({
                 type="button"
                 onClick={arrange}
                 disabled={saving}
-                className="inline-flex h-10 items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-4 text-sm font-medium text-amber-800 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex h-10 items-center gap-2 rounded-full border border-border bg-white px-4 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <WandSparkles className="h-4 w-4" aria-hidden="true" /> Acomodar automáticamente
               </button>
@@ -277,16 +273,6 @@ export default function PlanEditor({
         )}
       </div>
 
-      {editing && issueCount > 0 && (
-        <div role="status" className="mb-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <p>
-            {issueCount === 1 ? 'Hay 1 elemento' : `Hay ${issueCount} elementos`} marcados en rojo (encimados o fuera
-            de su área). Muévelos o pulsa «Acomodar automáticamente»; no se puede guardar hasta resolverlos.
-          </p>
-        </div>
-      )}
-
       <PlanCanvas
         floor={shown}
         editing={editing && !saving}
@@ -298,6 +284,18 @@ export default function PlanEditor({
         }}
         onRemoveTable={onRemoveTable}
       />
+
+      {/* Debajo del plano: si apareciera arriba durante un arrastre, empujaría el lienzo
+          y la mesa dejaría de seguir al cursor. */}
+      {editing && issueCount > 0 && (
+        <div role="status" className="mt-3 flex items-start gap-2 text-sm text-red-700">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <p>
+            {issueCount === 1 ? 'Hay 1 elemento' : `Hay ${issueCount} elementos`} marcados en rojo (encimados o fuera
+            de su área). Muévelos o pulsa «Acomodar automáticamente»; no se puede guardar hasta resolverlos.
+          </p>
+        </div>
+      )}
 
       <Notices error={error} success={success} onDismiss={() => { setError(''); setSuccess(''); }} />
     </section>
@@ -472,7 +470,7 @@ function PlanCanvas({
       ref={ref}
       data-plan="canvas"
       className={`relative mx-auto w-full max-w-[880px] select-none overflow-hidden rounded-2xl border bg-stone-50 ${
-        editing ? 'touch-none border-brand-primary ring-4 ring-brand-primary/10' : 'border-border'
+        editing ? 'touch-none border-brand-primary' : 'border-border'
       }`}
       style={{
         aspectRatio: PLAN_ASPECT_RATIO,
@@ -491,7 +489,7 @@ function PlanCanvas({
             title={problem}
             className={`absolute rounded-xl border border-dashed p-2 text-xs font-medium transition-shadow ${
               editing ? 'cursor-move' : ''
-            } ${problem ? 'border-red-400 text-red-700' : 'border-stone-300 text-stone-500'} ${
+            } ${problem ? 'border-red-500 text-red-700' : 'border-stone-300 text-stone-500'} ${
               active ? 'z-[5] shadow-lg' : ''
             }`}
             style={{
@@ -499,7 +497,7 @@ function PlanCanvas({
               top: `${area.position.y}%`,
               width: `${area.size.width}%`,
               height: `${area.size.height}%`,
-              backgroundColor: problem ? '#fef2f2' : area.color || '#f5f5f4',
+              backgroundColor: area.color || '#f5f5f4',
             }}
           >
             <span className="pointer-events-none block truncate">{area.name}</span>
@@ -536,7 +534,7 @@ function PlanCanvas({
               title={problem ?? `Mesa ${table.label} · ${table.capacity} personas`}
               className={`flex h-full w-full flex-col items-center justify-center border-2 bg-white text-brand-primary shadow-sm transition-shadow ${
                 table.shape === 'round-4' ? 'rounded-full' : 'rounded-xl'
-              } ${problem ? 'border-red-500 bg-red-50 text-red-700' : 'border-brand-primary'} ${
+              } ${problem ? 'border-red-600 text-red-700' : 'border-brand-primary'} ${
                 editing ? 'cursor-grab active:cursor-grabbing hover:shadow-md' : ''
               } ${active ? 'shadow-xl' : ''}`}
             >

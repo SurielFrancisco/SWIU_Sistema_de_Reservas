@@ -260,12 +260,12 @@ export default function HomeView({ preview = false }: { preview?: boolean }) {
           </p>
         )}
         {restaurantsError && !isLoadingRestaurants && (
-          <div role="alert" className="mx-auto max-w-lg rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-center text-sm text-red-800">
+          <div role="alert" className="mx-auto max-w-lg py-12 text-center text-sm text-red-700">
             <p>{restaurantsError}</p>
             <button
               type="button"
               onClick={retryCatalog}
-              className="mt-3 rounded-full border border-red-300 px-4 py-2 font-medium transition-colors hover:bg-red-100"
+              className="mt-4 h-10 rounded-full bg-brand-primary px-5 font-medium text-white transition-colors hover:bg-black"
             >
               Reintentar
             </button>

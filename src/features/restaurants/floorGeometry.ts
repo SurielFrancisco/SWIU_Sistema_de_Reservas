@@ -30,8 +30,8 @@ const SHAPE_PX: Record<TableShape, { width: number; height: number }> = {
 export type Point = { x: number; y: number };
 export type Rect = { x: number; y: number; width: number; height: number };
 
-/** Separación mínima entre mesas (≈ 12 px). */
-const TABLE_GAP = { x: 1.5, y: 2 };
+/** Separación mínima entre mesas (≈ 20 × 18 px): deja sitio a las sillas que dibuja el plano del cliente. */
+const TABLE_GAP = { x: 2.5, y: 3 };
 /** Margen interior de un área; arriba queda libre para su nombre. */
 const AREA_PADDING = { x: 1, top: 6, bottom: 1.5 };
 /** Separación al colocar áreas nuevas. */

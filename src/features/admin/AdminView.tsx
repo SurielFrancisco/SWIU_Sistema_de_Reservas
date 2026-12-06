@@ -701,10 +701,7 @@ function ConfirmDialog({
         aria-describedby="confirm-message"
         className="w-full max-w-md rounded-2xl border border-border bg-white p-6 shadow-xl"
       >
-        <div className="flex items-start gap-4">
-          <span className="rounded-full bg-red-50 p-3 text-red-700">
-            <Trash2 className="h-5 w-5" />
-          </span>
+        <div>
           <div>
             <h2 id="confirm-title" className="font-serif text-2xl text-brand-primary">
               {confirmation.title}
@@ -720,7 +717,7 @@ function ConfirmDialog({
             type="button"
             onClick={onCancel}
             disabled={busy}
-            className="h-10 rounded-full border border-border bg-white px-5 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300 disabled:cursor-not-allowed disabled:opacity-40"
+            className="h-10 rounded-full border border-border bg-white px-5 text-sm font-medium text-gray-700 outline-none transition-colors hover:border-gray-300 focus-visible:ring-2 focus-visible:ring-brand-primary/30 disabled:cursor-not-allowed disabled:opacity-40"
           >
             Cancelar
           </button>
@@ -760,10 +757,7 @@ function UnpublishRestaurantModal({
         aria-labelledby="unpublish-title"
         className="w-full max-w-md rounded-2xl border border-border bg-white p-6 shadow-xl"
       >
-        <div className="flex items-start gap-4">
-          <span className="rounded-full bg-amber-50 p-3 text-amber-700">
-            <AlertTriangle className="h-5 w-5" />
-          </span>
+        <div>
           <div>
             <h2 id="unpublish-title" className="font-serif text-2xl text-brand-primary">
               Despublicar restaurante
@@ -1237,7 +1231,7 @@ function Editor({
                           setActionsOpen(false);
                           onUnpublish(restaurant);
                         }}
-                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm text-gray-700 transition-colors hover:bg-amber-50 hover:text-amber-800"
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm text-gray-700 transition-colors hover:bg-brand-secondary"
                       >
                         <EyeOff className="h-4 w-4" /> Despublicar restaurante
                       </button>

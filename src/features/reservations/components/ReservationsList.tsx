@@ -264,7 +264,7 @@ export default function ReservationsList() {
               {cancelError && (
                 <p
                   role="alert"
-                  className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-left text-sm text-red-800"
+                  className="mb-6 text-sm text-red-700"
                 >
                   {cancelError}
                 </p>

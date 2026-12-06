@@ -98,7 +98,7 @@ El plano está **bloqueado** por defecto. «Editar plano» activa el modo edici�
 - [ ] **A21 [12] Nombre de piso libre.** Crea «Piso 2» y «Piso 3», elimina «Piso 2» y pulsa «+ Piso».
   **Esperado:** se crea un piso sin error 409 y queda seleccionado.
 - [ ] **A22 Mismo plano en todas las vistas.** Compara el plano del admin con el del cliente (`/restaurant/:id`) y con recepción (plano de mesas).
-  **Esperado:** las tres vistas usan la misma proporción (4:3) y las mesas no se enciman en ninguna.
+  **Esperado:** las tres vistas usan la misma proporción (4:3) y las mesas no se enciman en ninguna, también con la ventana más angosta (prueba el cliente a 1440, 1024 y 768 px de ancho).
 
 ## B. Admin · restaurante
 

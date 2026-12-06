@@ -638,7 +638,7 @@ export default function ReceptionView() {
         >
           <form onSubmit={handleCreateWalkIn} className="space-y-5">
             {walkInError && (
-              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+              <p role="alert" className="text-sm text-red-700">
                 {walkInError}
               </p>
             )}

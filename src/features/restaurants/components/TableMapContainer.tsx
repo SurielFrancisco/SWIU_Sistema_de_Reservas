@@ -17,14 +17,6 @@ type ActivePointer = Point & { id: number };
 
 type Point = { x: number; y: number };
 
-function getTableScale(width: number) {
-  if (!width) return 1;
-  if (width < 480) return 0.56;
-  if (width < 768) return 0.68;
-  if (width < 1024) return 0.8;
-  return 1;
-}
-
 export default function TableMapContainer({
   restaurantId,
   layout: suppliedLayout,
@@ -82,7 +74,6 @@ export default function TableMapContainer({
   }
 
   const activeFloor = layout.floors.find(f => f.id === activeFloorId) || layout.floors[0];
-  const tableScale = getTableScale(canvasSize.width);
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
@@ -278,7 +269,6 @@ export default function TableMapContainer({
                   table={table}
                   restaurantId={restaurantId!}
                   floorId={activeFloor.id}
-                  tableScale={tableScale}
                   availableTableIds={availableTableIds}
                 />
               ))}

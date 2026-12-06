@@ -7,6 +7,7 @@ import { Users } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { selectTable } from '@/features/reservations/store/reservationsSlice';
 import { isTableReserved } from '@/features/reservations/selectors';
+import { tableSize } from '../floorGeometry';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -16,7 +17,6 @@ interface TableProps {
   table: TableInfo;
   restaurantId: string;
   floorId: string;
-  tableScale?: number;
   availableTableIds?: string[] | null;
 }
 
@@ -24,7 +24,6 @@ export default function Table({
   table,
   restaurantId,
   floorId,
-  tableScale = 1,
   availableTableIds,
 }: TableProps) {
   const dispatch = useAppDispatch();
@@ -68,15 +67,14 @@ export default function Table({
     }
   };
 
-  // Dimensions adaptativas pero compactas que respetan la cuadrícula de distribución porcentual
-  const shapeClasses = {
-    'square-2': 'w-11 h-11 sm:w-14 sm:h-14 rounded-lg sm:rounded-xl',
-    'square-4': 'w-13 h-13 sm:w-16 sm:h-16 rounded-lg sm:rounded-xl',
-    'round-4': 'w-13 h-13 sm:w-16 sm:h-16 rounded-full',
-    'rect-6': 'w-16 h-12 sm:w-22 sm:h-16 rounded-lg sm:rounded-xl',
-    'rect-8': 'w-18 h-12 sm:w-26 sm:h-16 rounded-lg sm:rounded-xl',
-    'large-group': 'w-20 h-14 sm:w-28 sm:h-18 rounded-xl sm:rounded-2xl',
-  }[table.shape];
+  // Tamaño en % del plano 4:3, igual que en el editor (floorGeometry). Antes eran píxeles
+  // fijos con un escalado por escalones, y en lienzos de menos de 800 px las mesas que no
+  // se encimaban en el editor sí se encimaban aquí.
+  const size = tableSize(table.shape);
+  const shapeClasses = cn(
+    'h-full w-full',
+    table.shape === 'round-4' ? 'rounded-full' : table.shape === 'large-group' ? 'rounded-xl sm:rounded-2xl' : 'rounded-lg sm:rounded-xl',
+  );
 
   let statusClasses = '';
   if (effectiveStatus !== 'available') {
@@ -105,7 +103,8 @@ export default function Table({
       style={{
         left: `${table.position.x}%`,
         top: `${table.position.y}%`,
-        scale: tableScale,
+        width: `${size.width}%`,
+        height: `${size.height}%`,
       }}
     >
       <button

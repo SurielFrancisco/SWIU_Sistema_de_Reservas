@@ -90,7 +90,7 @@ export default function LoginView() {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
-            {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
+            {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
             <label className="block">
               <span className="mb-2 block text-sm font-medium">Correo electrónico</span>
               <span className="flex h-14 items-center gap-3 rounded-2xl border border-gray-200 bg-white px-4 transition-all focus-within:border-gray-400 focus-within:ring-4 focus-within:ring-gray-100">
