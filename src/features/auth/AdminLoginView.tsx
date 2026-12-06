@@ -43,11 +43,12 @@ export default function AdminLoginView() {
       }
       const details = await Promise.all(restaurantes.map(({ id }) => getRestaurant(id, response.token)));
       const mapped = details.map(({ restaurante }) => mapManagedRestaurant(restaurante, response.user.email));
-      dispatch(hydrateAdmin({ restaurants: mapped, employees: [] }));
       const restaurantId = mapped[0]?.id;
       if (role !== 'admin' && !isRestaurantOpen(mapped[0])) {
         throw new Error(`El restaurante está fuera de horario. ${getRestaurantHoursMessage(mapped[0])}`);
       }
+      // Primero la sesión y después sus datos: al entrar con otra cuenta, `signIn` limpia
+      // los datos de la anterior (ver `rootReducer` en store.ts) y borraría estos.
       dispatch(signIn({
         token: response.token,
         userId: response.user.id,
@@ -56,6 +57,7 @@ export default function AdminLoginView() {
         userName: response.user.nombre,
         restaurantId,
       }));
+      dispatch(hydrateAdmin({ restaurants: mapped, employees: [] }));
       navigate(role === 'admin' ? '/admin' : role === 'waiter' ? `/mesero/${restaurantId}` : `/recepcion/${restaurantId}`, { replace: true });
     } catch (error) {
       setError(error instanceof Error ? error.message : 'No se pudo iniciar sesión.');
