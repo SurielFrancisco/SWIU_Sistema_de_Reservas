@@ -10,8 +10,8 @@ import {
   CirclePlus,
   DoorOpen,
   Plus,
+  EyeOff,
   Send,
-  Trash2,
   Utensils,
   X,
 } from 'lucide-react';
@@ -25,7 +25,6 @@ import {
   moveTable,
   removeArea,
   removeFloor,
-  removeRestaurant,
   removeTable,
   setRestaurantStatus,
   updateArea,
@@ -185,7 +184,8 @@ export default function AdminView() {
   const [apiRestaurants, setApiRestaurants] = useState<ManagedRestaurant[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [pendingDeletion, setPendingDeletion] = useState<ManagedRestaurant | null>(null);
+  const [pendingUnpublish, setPendingUnpublish] = useState<ManagedRestaurant | null>(null);
+  const [unpublishing, setUnpublishing] = useState(false);
   const [globalError, setGlobalError] = useState('');
   const [feedback, setFeedback] = useState('');
 
@@ -318,14 +318,28 @@ export default function AdminView() {
     }
   };
 
-  const remove = () => {
-    if (!pendingDeletion) return;
-    const nextRestaurant = restaurants.find((item) => item.id !== pendingDeletion.id);
-    dispatch(removeRestaurant(pendingDeletion.id));
-    setApiRestaurants((prev) => prev.filter((r) => r.id !== pendingDeletion.id));
-    setSelectedId(nextRestaurant?.id ?? null);
-    setCreating(!nextRestaurant);
-    setPendingDeletion(null);
+  // La API no permite borrar restaurantes: se despublican (activo = false). Antes, «Eliminar»
+  // solo lo quitaba de la pantalla y reaparecía al recargar.
+  const unpublish = async () => {
+    if (!pendingUnpublish) return;
+    const target = pendingUnpublish;
+    setGlobalError('');
+    setFeedback('');
+    setUnpublishing(true);
+    try {
+      if (auth.token) {
+        await updateRestaurantApi(auth.token, target.id, { activo: false });
+        await loadRestaurants();
+      } else {
+        dispatch(setRestaurantStatus({ restaurantId: target.id, status: 'draft' }));
+      }
+      setFeedback(`"${target.name}" ya no aparece en el catálogo. Puedes volver a publicarlo cuando quieras.`);
+    } catch (err) {
+      setGlobalError(err instanceof ApiError ? err.message : 'No se pudo despublicar el restaurante.');
+    } finally {
+      setUnpublishing(false);
+      setPendingUnpublish(null);
+    }
   };
 
   return (
@@ -439,7 +453,7 @@ export default function AdminView() {
             <Editor
               restaurant={selected}
               token={auth.token}
-              onRemove={setPendingDeletion}
+              onUnpublish={setPendingUnpublish}
               onReload={loadRestaurants}
               onFloorChange={(floorId, update) => updateApiFloor(selected.id, floorId, update)}
               onScheduleChange={(day, changes) => updateApiSchedule(selected.id, day, changes)}
@@ -450,11 +464,12 @@ export default function AdminView() {
         </section>
       </main>
 
-      {pendingDeletion && (
-        <DeleteRestaurantModal
-          restaurant={pendingDeletion}
-          onCancel={() => setPendingDeletion(null)}
-          onConfirm={remove}
+      {pendingUnpublish && (
+        <UnpublishRestaurantModal
+          restaurant={pendingUnpublish}
+          busy={unpublishing}
+          onCancel={() => setPendingUnpublish(null)}
+          onConfirm={unpublish}
         />
       )}
     </div>
@@ -561,34 +576,43 @@ function Field({
   );
 }
 
-function DeleteRestaurantModal({
+function UnpublishRestaurantModal({
   restaurant,
+  busy,
   onCancel,
   onConfirm,
 }: {
   restaurant: ManagedRestaurant;
+  busy: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
   return (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"
-      onMouseDown={(event) => event.target === event.currentTarget && onCancel()}
+      onMouseDown={(event) => !busy && event.target === event.currentTarget && onCancel()}
     >
       <div
         role="dialog"
         aria-modal="true"
+        aria-labelledby="unpublish-title"
         className="w-full max-w-md rounded-2xl border border-border bg-white p-6 shadow-xl"
       >
         <div className="flex items-start gap-4">
-          <span className="rounded-full bg-red-50 p-3 text-red-700">
+          <span className="rounded-full bg-amber-50 p-3 text-amber-700">
             <AlertTriangle className="h-5 w-5" />
           </span>
           <div>
-            <h2 className="font-serif text-2xl text-brand-primary">Eliminar restaurante</h2>
+            <h2 id="unpublish-title" className="font-serif text-2xl text-brand-primary">
+              Despublicar restaurante
+            </h2>
             <p className="mt-2 text-sm leading-relaxed text-gray-500">
-              ¿Deseas eliminar <strong className="font-semibold text-gray-700">{restaurant.name}</strong>? Se
-              borrarán su plano, horario y configuración de la vista actual.
+              <strong className="font-semibold text-gray-700">{restaurant.name}</strong> dejará de aparecer en el
+              catálogo y los clientes no podrán hacer reservas nuevas, ni en línea ni presenciales.
+            </p>
+            <p className="mt-2 text-sm leading-relaxed text-gray-500">
+              Las reservas existentes se conservan y recepción puede seguir atendiéndolas. Su plano, horario y
+              equipo no cambian, y puedes volver a publicarlo cuando quieras.
             </p>
           </div>
         </div>
@@ -596,16 +620,18 @@ function DeleteRestaurantModal({
           <button
             type="button"
             onClick={onCancel}
-            className="h-10 rounded-full border border-border bg-white px-5 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300"
+            disabled={busy}
+            className="h-10 rounded-full border border-border bg-white px-5 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300 disabled:cursor-not-allowed disabled:opacity-40"
           >
             Cancelar
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            className="inline-flex h-10 items-center gap-2 rounded-full bg-red-700 px-5 text-sm font-medium text-white transition-colors hover:bg-red-800"
+            disabled={busy}
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-brand-primary px-5 text-sm font-medium text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <Trash2 className="h-4 w-4" /> Eliminar
+            <EyeOff className="h-4 w-4" /> {busy ? 'Despublicando…' : 'Despublicar'}
           </button>
         </div>
       </div>
@@ -616,14 +642,14 @@ function DeleteRestaurantModal({
 function Editor({
   restaurant,
   token,
-  onRemove,
+  onUnpublish,
   onReload,
   onFloorChange,
   onScheduleChange,
 }: {
   restaurant: ManagedRestaurant;
   token: string;
-  onRemove: (restaurant: ManagedRestaurant) => void;
+  onUnpublish: (restaurant: ManagedRestaurant) => void;
   onReload: () => void;
   onFloorChange: (floorId: string, update: (floor: FloorLayout) => FloorLayout) => void;
   onScheduleChange: (day: Weekday, changes: Partial<RestaurantHours>) => void;
@@ -873,17 +899,15 @@ function Editor({
     }
   };
 
-  const togglePublish = async () => {
+  // Los cambios del panel se guardan en la API al hacerlos; publicar solo cambia la
+  // visibilidad en el catálogo. Por eso solo se ofrece cuando el restaurante es borrador.
+  const publish = async () => {
     setEditorError('');
-    const nextStatus = true;
+    setEditorSuccess('');
     try {
       if (token) {
-        await updateRestaurantApi(token, restaurant.id, { activo: nextStatus });
-        setEditorSuccess(
-          restaurant.status === 'published'
-            ? 'Actualizaciones publicadas en el catálogo.'
-            : 'Restaurante publicado en el catálogo.',
-        );
+        await updateRestaurantApi(token, restaurant.id, { activo: true });
+        setEditorSuccess('Restaurante publicado en el catálogo.');
         await onReload();
       } else {
         dispatch(
@@ -894,7 +918,7 @@ function Editor({
         );
       }
     } catch (err) {
-      setEditorError(err instanceof ApiError ? err.message : 'No se pudo actualizar estado.');
+      setEditorError(err instanceof ApiError ? err.message : 'No se pudo publicar el restaurante.');
     }
   };
 
@@ -924,14 +948,16 @@ function Editor({
           <h1 className="font-serif text-4xl font-medium tracking-tight">{restaurant.name}</h1>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={togglePublish}
-            className="inline-flex h-11 items-center gap-2 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black"
-          >
-            <Send className="h-4 w-4" />
-            {restaurant.status === 'published' ? 'Publicar cambios' : 'Publicar restaurante'}
-          </button>
+          {restaurant.status !== 'published' && (
+            <button
+              type="button"
+              onClick={publish}
+              className="inline-flex h-11 items-center gap-2 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black"
+            >
+              <Send className="h-4 w-4" />
+              Publicar restaurante
+            </button>
+          )}
           <div className="relative">
             <button
               type="button"
@@ -966,18 +992,22 @@ function Editor({
                   >
                     <DoorOpen className="h-4 w-4" /> Abrir recepción
                   </Link>
-                  <div className="my-1 border-t border-border" />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setActionsOpen(false);
-                      onRemove(restaurant);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm text-gray-700 transition-colors hover:bg-red-50 hover:text-red-700"
-                  >
-                    <Trash2 className="h-4 w-4" /> Eliminar restaurante
-                  </button>
+                  {restaurant.status === 'published' && (
+                    <>
+                      <div className="my-1 border-t border-border" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setActionsOpen(false);
+                          onUnpublish(restaurant);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm text-gray-700 transition-colors hover:bg-amber-50 hover:text-amber-800"
+                      >
+                        <EyeOff className="h-4 w-4" /> Despublicar restaurante
+                      </button>
+                    </>
+                  )}
                 </div>
               </>
             )}
