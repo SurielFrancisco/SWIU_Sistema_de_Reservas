@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAppDispatch, useAppSelector } from '@/app/hooks';
 import { cancelReservation } from '../store/reservationsSlice';
 import { cancelReservation as cancelReservationApi } from '@/lib/api/reservations';
-import { ApiError } from '@/lib/api/client';
+import { ApiError, describeApiError } from '@/lib/api/client';
 import { CalendarDays, Clock, Users, MapPin, XCircle, User, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -22,34 +22,66 @@ export default function ReservationsList() {
     (r) => r.status === 'completed' || r.status === 'cancelled' || r.status === 'no_show',
   );
 
+  // El error de cancelación vive dentro del diálogo y se borra al cerrarlo. Antes era un
+  // aviso fijo en la parte superior sin forma de cerrarlo: seguía visible tras cerrar el
+  // diálogo y solo desaparecía con una cancelación exitosa.
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  // La API dijo que esta reserva ya no se puede cancelar (fuera de plazo o de pago): reintentar no sirve.
+  const [cancelBlocked, setCancelBlocked] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const cancellingRef = useRef(false);
+
   const handleCancel = (id: string) => {
+    setCancelError(null);
+    setCancelBlocked(false);
     setReservationToCancel(id);
   };
 
-  const [cancelError, setCancelError] = useState<string | null>(null);
+  const closeCancelDialog = () => {
+    if (cancellingRef.current) return;
+    setReservationToCancel(null);
+    setCancelError(null);
+    setCancelBlocked(false);
+  };
 
   const confirmCancel = async () => {
-    if (!reservationToCancel) return;
+    if (!reservationToCancel || cancellingRef.current) return;
     if (!token) {
       setCancelError('Inicia sesión con la cuenta que creó la reserva para poder cancelarla.');
+      setCancelBlocked(true);
       return;
     }
+    cancellingRef.current = true;
+    setCancelling(true);
+    setCancelError(null);
     try {
       await cancelReservationApi(token, reservationToCancel);
       dispatch(cancelReservation(reservationToCancel));
       setReservationToCancel(null);
-      setCancelError(null);
     } catch (error) {
-      setCancelError(error instanceof ApiError ? error.message : 'No se pudo cancelar la reserva.');
+      setCancelError(describeApiError(error, 'No se pudo cancelar la reserva. Inténtalo de nuevo.'));
+      setCancelBlocked(
+        error instanceof ApiError &&
+          ['CANCELLATION_WINDOW_CLOSED', 'PAID_CANCELLATION_UNAVAILABLE'].includes(error.code ?? ''),
+      );
+    } finally {
+      cancellingRef.current = false;
+      setCancelling(false);
     }
   };
+
+  // Escape usa siempre la versión actual de `closeCancelDialog` (respeta «cancelando…»).
+  const closeRef = useRef(closeCancelDialog);
+  useEffect(() => {
+    closeRef.current = closeCancelDialog;
+  });
 
   useEffect(() => {
     if (!reservationToCancel) return;
     previousFocusRef.current = document.activeElement as HTMLElement | null;
     cancelDialogRef.current?.focus();
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setReservationToCancel(null);
+      if (event.key === 'Escape') closeRef.current();
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => {
@@ -60,11 +92,6 @@ export default function ReservationsList() {
 
   return (
     <>
-      {cancelError && (
-        <div role="alert" className="fixed inset-x-4 top-4 z-[80] mx-auto max-w-md rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 shadow-lg">
-          {cancelError}
-        </div>
-      )}
       <div className="flex-1 bg-gray-50/50 p-6 md:p-8 rounded-3xl overflow-y-auto relative">
         <div className="max-w-5xl mx-auto space-y-8">
           
@@ -210,7 +237,7 @@ export default function ReservationsList() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setReservationToCancel(null)}
+              onClick={closeCancelDialog}
               className="absolute inset-0 bg-black/40 backdrop-blur-sm"
             />
             <motion.div
@@ -230,22 +257,33 @@ export default function ReservationsList() {
               <h2 id="cancel-reservation-title" className="text-xl font-bold text-gray-900 mb-2">
                 ¿Cancelar Reserva?
               </h2>
-              <p className="text-gray-500 mb-8 text-sm">
+              <p className={`text-gray-500 text-sm ${cancelError ? 'mb-4' : 'mb-8'}`}>
                 Esta acción liberará la mesa de forma definitiva.
               </p>
-              
+
+              {cancelError && (
+                <p
+                  role="alert"
+                  className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-left text-sm text-red-800"
+                >
+                  {cancelError}
+                </p>
+              )}
+
               <div className="flex gap-3">
                 <button
-                  onClick={() => setReservationToCancel(null)}
-                  className="flex-1 py-3 px-4 rounded-xl font-medium text-sm text-gray-700 bg-gray-100 hover:bg-gray-200 transition-colors"
+                  onClick={closeCancelDialog}
+                  disabled={cancelling}
+                  className="flex-1 py-3 px-4 rounded-xl font-medium text-sm text-gray-700 bg-gray-100 hover:bg-gray-200 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Mantener
+                  {cancelBlocked ? 'Cerrar' : 'Mantener'}
                 </button>
                 <button
                   onClick={confirmCancel}
-                  className="flex-1 py-3 px-4 rounded-xl font-medium text-sm text-white bg-red-600 hover:bg-red-700 transition-colors shadow-sm"
+                  disabled={cancelling || cancelBlocked}
+                  className="flex-1 py-3 px-4 rounded-xl font-medium text-sm text-white bg-red-600 hover:bg-red-700 transition-colors shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Sí, Cancelar
+                  {cancelling ? 'Cancelando…' : cancelError && !cancelBlocked ? 'Reintentar' : 'Sí, Cancelar'}
                 </button>
               </div>
             </motion.div>
