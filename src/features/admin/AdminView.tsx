@@ -12,6 +12,7 @@ import {
   Plus,
   EyeOff,
   Send,
+  Trash2,
   Utensils,
   X,
 } from 'lucide-react';
@@ -182,6 +183,9 @@ export default function AdminView() {
   );
 
   const [apiRestaurants, setApiRestaurants] = useState<ManagedRestaurant[]>([]);
+  // Estado de la carga inicial de la lista: antes un fallo se ignoraba en silencio.
+  const [loadState, setLoadState] = useState<'loading' | 'error' | 'ready'>('loading');
+  const [loadError, setLoadError] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [pendingUnpublish, setPendingUnpublish] = useState<ManagedRestaurant | null>(null);
@@ -225,35 +229,76 @@ export default function AdminView() {
     );
   }, []);
 
-  const restaurants = apiRestaurants.length > 0 ? apiRestaurants : localRestaurants;
+  // Con sesión, la API es la fuente. La copia de `localStorage` (tomada al iniciar sesión)
+  // ya no sustituye en silencio a la lista cuando la API falla o todavía no responde.
+  const restaurants = auth.token ? apiRestaurants : localRestaurants;
   const selected = restaurants.find((item) => item.id === selectedId) ?? restaurants[0] ?? null;
 
+  /**
+   * Carga completa: lista y detalle de cada restaurante. Solo al entrar y al reintentar.
+   * Antes dependía de `selectedId`, así que cada cambio de restaurante repetía todas las
+   * peticiones (una por restaurante) y además tras cada edición.
+   */
   const loadRestaurants = useCallback(async () => {
     if (!auth.token) return;
     try {
       const { restaurantes } = await getRestaurants(auth.token);
+      const failed: string[] = [];
       const mapped = await Promise.all(
         restaurantes.map(async (r) => {
           try {
             const { restaurante } = await getRestaurant(r.id, auth.token);
             return mapManagedRestaurant(restaurante, auth.email);
           } catch {
+            failed.push(r.nombre);
             return mapManagedRestaurant(r, auth.email);
           }
         }),
       );
       setApiRestaurants(mapped);
-      if (mapped.length > 0 && !selectedId) {
-        setSelectedId(mapped[0].id);
+      setSelectedId((current) =>
+        current && mapped.some((item) => item.id === current) ? current : (mapped[0]?.id ?? null),
+      );
+      setLoadError('');
+      setLoadState('ready');
+      if (failed.length > 0) {
+        setGlobalError(
+          `No se pudo cargar el plano y el horario de ${failed.join(', ')}. Recarga la página antes de editarlos.`,
+        );
       }
-    } catch {
-      // Fallback a restaurantes locales si no hay conexión
+    } catch (err) {
+      setLoadError(describeApiError(err, 'No se pudieron cargar tus restaurantes.'));
+      setLoadState('error');
     }
-  }, [auth.email, auth.token, selectedId]);
+  }, [auth.email, auth.token]);
 
   useEffect(() => {
     loadRestaurants();
   }, [loadRestaurants]);
+
+  const retryLoad = () => {
+    setLoadState('loading');
+    void loadRestaurants();
+  };
+
+  /** Tras editar un restaurante se vuelve a pedir solo ese (o se agrega si es nuevo). */
+  const reloadRestaurant = useCallback(
+    async (restaurantId: string) => {
+      if (!auth.token) return;
+      try {
+        const { restaurante } = await getRestaurant(restaurantId, auth.token);
+        const fresh = mapManagedRestaurant(restaurante, auth.email);
+        setApiRestaurants((previous) =>
+          previous.some((item) => item.id === fresh.id)
+            ? previous.map((item) => (item.id === fresh.id ? fresh : item))
+            : [...previous, fresh],
+        );
+      } catch {
+        setGlobalError('El cambio se guardó, pero no se pudo actualizar la vista. Recarga la página.');
+      }
+    },
+    [auth.email, auth.token],
+  );
 
   const handleCreateRestaurant = async (data: RestaurantFormFields) => {
     setGlobalError('');
@@ -269,27 +314,34 @@ export default function AdminView() {
           zonaHoraria: 'America/Mexico_City',
         });
 
-        // Crear automáticamente el primer piso en backend
+        // Crear automáticamente el primer piso y su área en backend
+        let starterLayoutFailed = false;
         try {
           const { piso } = await createFloorApi(auth.token, restaurante.id, {
             nombre: 'Salón principal',
             orden: 0,
           });
-          // Crear un área inicial dentro de ese piso
           await createAreaApi(auth.token, restaurante.id, {
             pisoId: piso.id,
             nombre: 'Principal',
           });
         } catch {
-          // No bloqueante
+          // El restaurante ya existe: se avisa en lugar de ignorarlo en silencio.
+          starterLayoutFailed = true;
         }
 
         const nuevo = mapManagedRestaurant(restaurante, auth.email);
         setApiRestaurants((prev) => [...prev, nuevo]);
         setSelectedId(nuevo.id);
         setCreating(false);
-        setFeedback(`Restaurante "${nuevo.name}" creado con éxito.`);
-        await loadRestaurants();
+        await reloadRestaurant(nuevo.id);
+        if (starterLayoutFailed) {
+          setGlobalError(
+            `Restaurante "${nuevo.name}" creado, pero no se pudo preparar su plano inicial. Revisa el plano y agrega el piso o el área que falten.`,
+          );
+        } else {
+          setFeedback(`Restaurante "${nuevo.name}" creado con éxito.`);
+        }
       } else {
         const id = createId();
         const nuevo: ManagedRestaurant = {
@@ -329,7 +381,7 @@ export default function AdminView() {
     try {
       if (auth.token) {
         await updateRestaurantApi(auth.token, target.id, { activo: false });
-        await loadRestaurants();
+        await reloadRestaurant(target.id);
       } else {
         dispatch(setRestaurantStatus({ restaurantId: target.id, status: 'draft' }));
       }
@@ -358,7 +410,9 @@ export default function AdminView() {
                 className="flex h-10 w-full items-center justify-between gap-2 rounded-full border border-border bg-white pl-4 pr-3 text-sm font-medium sm:w-auto sm:max-w-65 text-brand-primary transition-colors hover:border-gray-300"
               >
                 <span className="truncate">
-                  {creating ? 'Nuevo restaurante' : (selected?.name ?? 'Sin restaurantes')}
+                  {creating
+                    ? 'Nuevo restaurante'
+                    : (selected?.name ?? (auth.token && loadState === 'loading' ? 'Cargando…' : 'Sin restaurantes'))}
                 </span>
                 <ChevronDown className="h-4 w-4 shrink-0 text-gray-500" aria-hidden="true" />
               </button>
@@ -454,10 +508,24 @@ export default function AdminView() {
               restaurant={selected}
               token={auth.token}
               onUnpublish={setPendingUnpublish}
-              onReload={loadRestaurants}
+              onReload={() => reloadRestaurant(selected.id)}
               onFloorChange={(floorId, update) => updateApiFloor(selected.id, floorId, update)}
               onScheduleChange={(day, changes) => updateApiSchedule(selected.id, day, changes)}
             />
+          ) : auth.token && loadState === 'loading' ? (
+            <p className="py-24 text-center text-sm text-gray-500">Cargando tus restaurantes…</p>
+          ) : auth.token && loadState === 'error' ? (
+            <div className="flex min-h-[430px] flex-col items-center justify-center gap-4 rounded-2xl border border-dashed border-gray-300 bg-white p-8 text-center">
+              <AlertTriangle className="h-8 w-8 text-amber-600" aria-hidden="true" />
+              <p role="alert" className="max-w-md text-sm text-gray-600">{loadError}</p>
+              <button
+                type="button"
+                onClick={retryLoad}
+                className="h-11 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black"
+              >
+                Reintentar
+              </button>
+            </div>
           ) : (
             <Empty onCreate={() => setCreating(true)} />
           )}
@@ -488,7 +556,7 @@ function RestaurantForm({
   onSubmit,
   onCancel,
 }: {
-  onSubmit: (data: RestaurantFormFields) => void;
+  onSubmit: (data: RestaurantFormFields) => Promise<void>;
   onCancel: () => void;
 }) {
   const [name, setName] = useState('');
@@ -496,12 +564,23 @@ function RestaurantForm({
   const [location, setLocation] = useState('');
   const [rfc, setRfc] = useState('XAXX010101000');
   const [tableCount] = useState(500);
+  // Evita crear el restaurante dos veces con un doble clic o Enter repetido.
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   return (
     <form
-      onSubmit={(event: FormEvent) => {
+      onSubmit={async (event: FormEvent) => {
         event.preventDefault();
-        onSubmit({ name, type, location, rfc, tableCount });
+        if (submittingRef.current) return;
+        submittingRef.current = true;
+        setSubmitting(true);
+        try {
+          await onSubmit({ name, type, location, rfc, tableCount });
+        } finally {
+          submittingRef.current = false;
+          setSubmitting(false);
+        }
       }}
       className="max-w-2xl rounded-2xl border border-border bg-white p-6 shadow-sm md:p-8"
     >
@@ -533,16 +612,17 @@ function RestaurantForm({
         <button
           type="button"
           onClick={onCancel}
-          className="h-11 rounded-full border border-border bg-white px-6 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300"
+          disabled={submitting}
+          className="h-11 rounded-full border border-border bg-white px-6 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300 disabled:cursor-not-allowed disabled:opacity-40"
         >
           Cancelar
         </button>
         <button
           type="submit"
-          disabled={!name || !type || !location || !rfc || tableCount < 1}
+          disabled={submitting || !name || !type || !location || !rfc || tableCount < 1}
           className="inline-flex h-11 items-center gap-2 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-40"
         >
-          <CirclePlus className="h-4 w-4" /> Registrar Restaurante
+          <CirclePlus className="h-4 w-4" /> {submitting ? 'Registrando…' : 'Registrar Restaurante'}
         </button>
       </div>
     </form>
@@ -573,6 +653,90 @@ function Field({
         className="h-11 w-full rounded-xl border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary"
       />
     </label>
+  );
+}
+
+type PendingConfirmation = {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => Promise<void>;
+};
+
+/** Confirmación para acciones que no se pueden deshacer (borrar piso, área o mesa). */
+function ConfirmDialog({
+  confirmation,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  confirmation: PendingConfirmation;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const latest = useRef({ busy, onCancel });
+  useEffect(() => {
+    latest.current = { busy, onCancel };
+  });
+
+  // Foco inicial en «Cancelar» (la opción segura) y Escape para cerrar.
+  useEffect(() => {
+    cancelRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !latest.current.busy) latest.current.onCancel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  return (
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"
+      onMouseDown={(event) => !busy && event.target === event.currentTarget && onCancel()}
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirm-title"
+        aria-describedby="confirm-message"
+        className="w-full max-w-md rounded-2xl border border-border bg-white p-6 shadow-xl"
+      >
+        <div className="flex items-start gap-4">
+          <span className="rounded-full bg-red-50 p-3 text-red-700">
+            <Trash2 className="h-5 w-5" />
+          </span>
+          <div>
+            <h2 id="confirm-title" className="font-serif text-2xl text-brand-primary">
+              {confirmation.title}
+            </h2>
+            <p id="confirm-message" className="mt-2 text-sm leading-relaxed text-gray-500">
+              {confirmation.message}
+            </p>
+          </div>
+        </div>
+        <div className="mt-6 flex justify-end gap-3">
+          <button
+            ref={cancelRef}
+            type="button"
+            onClick={onCancel}
+            disabled={busy}
+            className="h-10 rounded-full border border-border bg-white px-5 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={busy}
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-red-700 px-5 text-sm font-medium text-white transition-colors hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Trash2 className="h-4 w-4" /> {busy ? 'Eliminando…' : confirmation.confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -650,7 +814,7 @@ function Editor({
   restaurant: ManagedRestaurant;
   token: string;
   onUnpublish: (restaurant: ManagedRestaurant) => void;
-  onReload: () => void;
+  onReload: () => void | Promise<void>;
   onFloorChange: (floorId: string, update: (floor: FloorLayout) => FloorLayout) => void;
   onScheduleChange: (day: Weekday, changes: Partial<RestaurantHours>) => void;
 }) {
@@ -667,6 +831,29 @@ function Editor({
   // El Editor no se vuelve a montar al cambiar de restaurante: sin este vínculo, el campo
   // conservaba el límite del restaurante anterior y "Guardar" lo escribía en el nuevo.
   const [capacityDraft, setCapacityDraft] = useState<{ restaurantId: string; value: number } | null>(null);
+  // Una acción de estructura a la vez: un doble clic ya no crea dos mesas (la segunda
+  // chocaba por etiqueta repetida) ni repite borrados.
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(null);
+
+  const runExclusive = async (action: () => Promise<void>) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const confirmPending = async () => {
+    if (!confirmation) return;
+    await runExclusive(confirmation.onConfirm);
+    setConfirmation(null);
+  };
 
   const floor = restaurant.layout.floors.find((item) => item.id === floorId) || restaurant.layout.floors[0];
   useEffect(() => {
@@ -677,16 +864,29 @@ function Editor({
   const newFloor = async () => {
     setEditorError('');
     setEditorSuccess('');
-    const nombre = `Piso ${restaurant.layout.floors.length + 1}`;
+    // Primer «Piso n» libre: con «Piso ${total + 1}», borrar un piso intermedio
+    // repetía un nombre existente y la API respondía 409.
+    const usedNames = new Set(restaurant.layout.floors.map((item) => item.name.trim().toLowerCase()));
+    let number = restaurant.layout.floors.length + 1;
+    while (usedNames.has(`piso ${number}`)) number += 1;
+    const nombre = `Piso ${number}`;
     try {
       if (token) {
         const { piso } = await createFloorApi(token, restaurant.id, {
           nombre,
           orden: restaurant.layout.floors.length,
         });
-        // Crear área por defecto para poder añadir mesas
-        await createAreaApi(token, restaurant.id, { pisoId: piso.id, nombre: 'Principal' });
-        setEditorSuccess(`Piso "${nombre}" creado.`);
+        try {
+          // Área por defecto para poder añadir mesas
+          await createAreaApi(token, restaurant.id, { pisoId: piso.id, nombre: 'Principal' });
+          setEditorSuccess(`Piso "${nombre}" creado.`);
+        } catch (err) {
+          // El piso sí se creó: se avisa y se recarga en vez de mostrar «Error al crear piso».
+          setEditorError(
+            `Se creó "${nombre}", pero no su área inicial (${describeApiError(err, 'error de conexión')}). Agrégala desde «Nueva área».`,
+          );
+        }
+        setFloorId(piso.id);
         await onReload();
       } else {
         const item: FloorLayout = { id: createId(), name: nombre, tables: [], areas: [] };
@@ -1015,6 +1215,15 @@ function Editor({
         </div>
       </div>
 
+      {confirmation && (
+        <ConfirmDialog
+          confirmation={confirmation}
+          busy={busy}
+          onCancel={() => setConfirmation(null)}
+          onConfirm={confirmPending}
+        />
+      )}
+
       {/* Alertas */}
       <Notices
         error={editorError}
@@ -1097,8 +1306,16 @@ function Editor({
                     {active && restaurant.layout.floors.length > 1 && (
                       <button
                         type="button"
-                        onClick={() => removeSelectedFloor(item.id)}
-                        className="mr-2 rounded-full p-1 transition-colors hover:bg-white/20"
+                        onClick={() =>
+                          setConfirmation({
+                            title: 'Eliminar piso',
+                            message: `Se eliminará «${item.name}» junto con sus áreas. Si el piso tiene mesas, primero elimínalas o muévelas. Esta acción no se puede deshacer.`,
+                            confirmLabel: 'Eliminar piso',
+                            onConfirm: () => removeSelectedFloor(item.id),
+                          })
+                        }
+                        disabled={busy}
+                        className="mr-2 rounded-full p-1 transition-colors hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-40"
                         title={`Eliminar ${item.name}`}
                         aria-label={`Eliminar ${item.name}`}
                       >
@@ -1111,8 +1328,9 @@ function Editor({
               })}
               <button
                 type="button"
-                onClick={newFloor}
-                className="flex h-10 items-center gap-1.5 rounded-full px-4 text-sm font-medium text-gray-500 transition-colors hover:text-brand-primary"
+                onClick={() => runExclusive(newFloor)}
+                disabled={busy}
+                className="flex h-10 items-center gap-1.5 rounded-full px-4 text-sm font-medium text-gray-500 transition-colors hover:text-brand-primary disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Plus className="h-4 w-4" /> Piso
               </button>
@@ -1140,8 +1358,16 @@ function Editor({
                     </button>
                     <button
                       type="button"
-                      onClick={() => removeSelectedArea(area.id)}
-                      className="mr-2 rounded-full p-1 text-gray-500 transition-colors hover:text-red-700"
+                      onClick={() =>
+                        setConfirmation({
+                          title: 'Eliminar área',
+                          message: `Se eliminará el área «${area.name}». Las mesas que estén colocadas dentro de otra área pasarán a ella; si aún quedan mesas en «${area.name}», no se eliminará. Esta acción no se puede deshacer.`,
+                          confirmLabel: 'Eliminar área',
+                          onConfirm: () => removeSelectedArea(area.id),
+                        })
+                      }
+                      disabled={busy}
+                      className="mr-2 rounded-full p-1 text-gray-500 transition-colors hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-40"
                       title={`Eliminar área ${area.name}`}
                       aria-label={`Eliminar área ${area.name}`}
                     >
@@ -1154,7 +1380,7 @@ function Editor({
                 <input
                   value={areaName}
                   onChange={(event) => setAreaName(event.target.value)}
-                  onKeyDown={(event) => event.key === 'Enter' && newArea()}
+                  onKeyDown={(event) => event.key === 'Enter' && runExclusive(newArea)}
                   placeholder="Nueva área"
                   aria-label="Nombre de la nueva área"
                   className="h-9 w-36 rounded-full border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary"
@@ -1162,9 +1388,10 @@ function Editor({
                 {areaName.trim() && (
                   <button
                     type="button"
-                    onClick={newArea}
+                    onClick={() => runExclusive(newArea)}
+                    disabled={busy}
                     aria-label="Agregar área"
-                    className="ml-2 flex h-9 w-9 items-center justify-center rounded-full bg-brand-primary text-white transition-colors hover:bg-black"
+                    className="ml-2 flex h-9 w-9 items-center justify-center rounded-full bg-brand-primary text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Plus className="h-4 w-4" />
                   </button>
@@ -1180,7 +1407,15 @@ function Editor({
                 restaurantId={restaurant.id}
                 token={token}
                 floor={floor}
-                onRemoveTable={removeSelectedTable}
+                onRemoveTable={(tableId) => {
+                  const label = floor.tables.find((table) => table.id === tableId)?.label ?? '';
+                  setConfirmation({
+                    title: 'Eliminar mesa',
+                    message: `Se eliminará la mesa ${label}. Las reservas pasadas se conservan, pero ya no mostrarán esta mesa; si tiene reservas activas, primero cancélalas o complétalas. Esta acción no se puede deshacer.`,
+                    confirmLabel: 'Eliminar mesa',
+                    onConfirm: () => removeSelectedTable(tableId),
+                  });
+                }}
                 onFloorChange={onFloorChange}
                 onError={(message) => {
                   setEditorSuccess('');
@@ -1231,8 +1466,8 @@ function Editor({
               </div>
               <button
                 type="button"
-                disabled={placedTables >= configuredTableCount || !floor?.areas?.length}
-                onClick={newTable}
+                disabled={busy || placedTables >= configuredTableCount || !floor?.areas?.length}
+                onClick={() => runExclusive(newTable)}
                 className="mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-full bg-brand-primary text-sm font-medium text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Plus className="h-4 w-4" />
@@ -1303,21 +1538,34 @@ function EmployeeManager({
   restaurantId: string;
   token: string;
 }) {
-  const [employees, setEmployees] = useState<ApiEmployee[]>([]);
+  // Lista ligada al restaurante que la pidió: el componente no se vuelve a montar al
+  // cambiar de restaurante y antes mostraba un momento el equipo del anterior.
+  const [team, setTeam] = useState<{ restaurantId: string; employees: ApiEmployee[] } | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'RECEPCIONISTA' | 'MESERO'>('MESERO');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  // Evitan duplicar cuentas con un doble clic y cambiar dos veces el mismo empleado.
+  const [creating, setCreating] = useState(false);
+  const creatingRef = useRef(false);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const latestLoad = useRef(0);
 
   const load = useCallback(async () => {
+    const requestId = ++latestLoad.current;
     if (!token) return;
     try {
       const { empleados } = await getEmployees(token, restaurantId);
-      setEmployees(empleados);
-    } catch {
-      // Ignorar si no hay conexión
+      if (requestId !== latestLoad.current) return;
+      setLoadError('');
+      setTeam({ restaurantId, employees: empleados });
+    } catch (err) {
+      if (requestId !== latestLoad.current) return;
+      // Antes se ignoraba y la pantalla decía «No hay empleados registrados».
+      setLoadError(describeApiError(err, 'No se pudo cargar el equipo de este restaurante.'));
     }
   }, [restaurantId, token]);
 
@@ -1325,8 +1573,11 @@ function EmployeeManager({
     load();
   }, [load]);
 
+  const employees = team?.restaurantId === restaurantId ? team.employees : null;
+
   const addEmployee = async (event: FormEvent) => {
     event.preventDefault();
+    if (creatingRef.current) return;
     setError('');
     setSuccess('');
     const normalizedEmail = email.trim().toLowerCase();
@@ -1335,6 +1586,8 @@ function EmployeeManager({
       return;
     }
 
+    creatingRef.current = true;
+    setCreating(true);
     try {
       if (token) {
         await createEmployeeApi(token, restaurantId, {
@@ -1350,12 +1603,17 @@ function EmployeeManager({
         await load();
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Error al crear la cuenta de empleado.');
+      setError(describeApiError(err, 'Error al crear la cuenta de empleado.'));
+    } finally {
+      creatingRef.current = false;
+      setCreating(false);
     }
   };
 
   const toggleActive = async (employeeId: string, currentActive: boolean) => {
+    if (updatingId) return;
     setError('');
+    setUpdatingId(employeeId);
     try {
       if (token) {
         await updateEmployeeApi(token, employeeId, { activo: !currentActive });
@@ -1363,7 +1621,9 @@ function EmployeeManager({
         await load();
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'No se pudo actualizar el empleado.');
+      setError(describeApiError(err, 'No se pudo actualizar el empleado.'));
+    } finally {
+      setUpdatingId(null);
     }
   };
 
@@ -1408,14 +1668,30 @@ function EmployeeManager({
           <option value="MESERO">Mesero</option>
           <option value="RECEPCIONISTA">Recepcionista</option>
         </select>
-        <button className="h-11 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black sm:col-span-2 md:col-span-4 md:justify-self-start">
-          Crear cuenta de personal
+        <button
+          disabled={creating}
+          className="h-11 rounded-full bg-brand-primary px-6 text-sm font-medium text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-40 sm:col-span-2 md:col-span-4 md:justify-self-start"
+        >
+          {creating ? 'Creando cuenta…' : 'Crear cuenta de personal'}
         </button>
       </form>
 
       <div className="mt-12 border-t border-border pt-8">
         <h4 className="font-serif text-xl font-medium">Empleados registrados</h4>
-        {employees.length === 0 ? (
+        {loadError && !employees ? (
+          <div className="flex flex-wrap items-center gap-3 py-4">
+            <p role="alert" className="text-sm text-red-700">{loadError}</p>
+            <button
+              type="button"
+              onClick={load}
+              className="rounded-full border border-border bg-white px-4 py-1.5 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300"
+            >
+              Reintentar
+            </button>
+          </div>
+        ) : !employees ? (
+          <p className="py-4 text-sm text-gray-500">Cargando equipo…</p>
+        ) : employees.length === 0 ? (
           <p className="py-4 text-sm text-gray-500">No hay empleados registrados en este restaurante.</p>
         ) : (
           <div className="mt-2 divide-y divide-border">
@@ -1434,9 +1710,10 @@ function EmployeeManager({
               <button
                 type="button"
                 onClick={() => toggleActive(employee.id, employee.activo)}
-                className="shrink-0 rounded-full border border-border bg-white px-4 py-1.5 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300"
+                disabled={updatingId !== null}
+                className="shrink-0 rounded-full border border-border bg-white px-4 py-1.5 text-sm font-medium text-gray-700 transition-colors hover:border-gray-300 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                {employee.activo ? 'Desactivar' : 'Activar'}
+                {updatingId === employee.id ? 'Guardando…' : employee.activo ? 'Desactivar' : 'Activar'}
               </button>
             </div>
           ))}

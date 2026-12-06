@@ -30,6 +30,10 @@ Agrega una fila a la tabla de la versión activa (o crea una nueva sección si i
 
 | Fecha | Tipo | Área | Descripción | Archivos clave |
 |---|---|---|---|---|
+| 2026-12-06 | `fix` | `admin` | La lista de restaurantes se carga una vez (y al reintentar); tras una edición solo se vuelve a pedir el restaurante afectado. Antes cada cambio de restaurante repetía una petición por restaurante. Los fallos de carga muestran error y «Reintentar» en vez de la copia local del login | `AdminView.tsx` |
+| 2026-12-06 | `fix` | `admin` | El equipo indica carga y error con reintento (antes decía «No hay empleados» si fallaba) y no muestra el del restaurante anterior; crear restaurante avisa si no se pudo preparar el plano inicial | `AdminView.tsx` |
+| 2026-12-06 | `fix` | `admin` | Protección contra doble clic al crear restaurante, crear o (des)activar empleados y en las acciones del plano (pisos, áreas, mesas); el piso nuevo usa el primer «Piso n» libre para evitar el 409 | `AdminView.tsx` |
+| 2026-12-06 | `feat` | `admin` | Eliminar un piso, un área o una mesa pide confirmación con lo que implica (cascada de áreas, traslado de mesas, historial de reservas) | `AdminView.tsx` |
 | 2026-12-06 | `fix` | `admin` | Horario: al activar un día cerrado se proponen las horas de otro día abierto (o 12:00–22:00) en vez de 00:00–00:00, que la API rechaza; los rangos inválidos se marcan en su fila y se validan antes de enviar | `AdminView.tsx` |
 | 2026-12-06 | `fix` | `admin` | Tipos de reserva pasa a borrador con «Guardar cambios» y «Descartar»: ya no queda un interruptor activado si la API lo rechaza, las modalidades de pago exigen una tarifa escrita por el admin (sin valores por defecto) y la carga muestra estado y reintento en vez de valores inventados | `AdminView.tsx` |
 | 2026-12-06 | `feat` | `app` | `describeApiError` incluye en el mensaje el motivo que la API envía en `details` (antes solo se veía «Revisa los datos ingresados»); se usa en horario y tipos de reserva | `client.ts`, `AdminView.tsx` |
