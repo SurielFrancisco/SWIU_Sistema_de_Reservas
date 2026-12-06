@@ -5,6 +5,7 @@ import { useAppSelector } from '@/app/hooks';
 import BrandLogo from '@/components/BrandLogo';
 import UserMenu from '@/features/auth/components/UserMenu';
 import type { FloorLayout, TableInfo, TableStatus } from '@/features/restaurants/types';
+import { PLAN_ASPECT_RATIO, tableSize } from '@/features/restaurants/floorGeometry';
 
 export const statusLabel: Record<TableStatus, string> = {
   available: 'Disponible',
@@ -28,15 +29,6 @@ const tableStatusClass: Record<TableStatus, string> = {
   reserved: 'border-blue-200 bg-blue-50 text-blue-800',
   occupied: 'border-stone-200 bg-stone-100 text-stone-500',
   'out-of-service': 'border-red-200 bg-red-50 text-red-700',
-};
-
-const tableShape: Record<TableInfo['shape'], string> = {
-  'square-2': 'h-14 w-14 rounded-xl',
-  'square-4': 'h-16 w-16 rounded-xl',
-  'round-4': 'h-16 w-16 rounded-full',
-  'rect-6': 'h-14 w-24 rounded-xl',
-  'rect-8': 'h-14 w-28 rounded-xl',
-  'large-group': 'h-20 w-28 rounded-2xl',
 };
 
 export function StatusDot({ status, className = '' }: { status: TableStatus; className?: string }) {
@@ -237,15 +229,21 @@ export function FloorPlan({
 }) {
   return (
     <div>
+      {/* Mismo lienzo 4:3 y tamaño de mesas que el editor y el cliente (floorGeometry):
+          antes la altura era fija y el ancho variable, y las mesas podían encimarse. */}
       <div
-        className="relative h-[460px] overflow-hidden rounded-2xl border border-border bg-stone-50 md:h-[560px]"
+        className="relative mx-auto w-full max-w-[880px] overflow-hidden rounded-2xl border border-border bg-stone-50"
         data-plan="canvas"
-        style={{ backgroundImage: 'radial-gradient(#d6d3d1 1px, transparent 1px)', backgroundSize: '22px 22px' }}
+        style={{
+          aspectRatio: PLAN_ASPECT_RATIO,
+          backgroundImage: 'radial-gradient(#d6d3d1 1px, transparent 1px)',
+          backgroundSize: '22px 22px',
+        }}
       >
         {floor.areas?.map((area) => (
           <div
             key={area.id}
-            className="pointer-events-none absolute rounded-xl border border-dashed border-stone-300 p-3 font-serif text-xs text-stone-500"
+            className="pointer-events-none absolute rounded-xl border border-dashed border-stone-300 p-2 font-serif text-xs text-stone-500"
             data-plan="area"
             style={{
               left: `${area.position.x}%`,
@@ -261,6 +259,7 @@ export function FloorPlan({
 
         {floor.tables.map((table) => {
           const selected = selectedId === table.id;
+          const size = tableSize(table.shape);
           return (
             <button
               key={table.id}
@@ -268,12 +267,19 @@ export function FloorPlan({
               onClick={() => onSelect(table)}
               aria-pressed={selected}
               aria-label={`Mesa ${table.label}, ${table.capacity} personas, ${statusLabel[table.status]}`}
-              className={`absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center border text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 ${tableShape[table.shape]} ${
+              className={`absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center border text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 ${
+                table.shape === 'round-4' ? 'rounded-full' : 'rounded-xl'
+              } ${
                 selected
                   ? 'z-20 scale-105 border-brand-primary bg-brand-primary text-white shadow-lg'
                   : `z-10 ${tableStatusClass[table.status]}`
               }`}
-              style={{ left: `${table.position.x}%`, top: `${table.position.y}%` }}
+              style={{
+                left: `${table.position.x}%`,
+                top: `${table.position.y}%`,
+                width: `${size.width}%`,
+                height: `${size.height}%`,
+              }}
             >
               <span className="font-serif text-sm font-medium leading-none">{table.label}</span>
               <span className="mt-1 flex items-center gap-0.5 text-[10px] leading-none opacity-75">

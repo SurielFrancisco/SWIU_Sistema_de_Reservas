@@ -28,17 +28,14 @@ import {
   removeFloor,
   removeTable,
   setRestaurantStatus,
-  updateArea,
   updateRestaurantDay,
 } from './store/adminSlice';
 import type {
   FloorLayout,
   ManagedRestaurant,
   ReservationMethod,
-  RestaurantArea,
   RestaurantHours,
   RestaurantSchedule,
-  TableInfo,
   TableShape,
   Weekday,
 } from '@/features/restaurants/types';
@@ -64,7 +61,6 @@ import {
   deleteArea as deleteAreaApi,
   deleteFloor as deleteFloorApi,
   replaceHours as replaceHoursApi,
-  updateArea as updateAreaApi,
   type ApiHours,
 } from '@/lib/api/structure';
 import { createTable as createTableApi, deleteTable as deleteTableApi, updateTable as updateTableApi } from '@/lib/api/tables';
@@ -76,7 +72,9 @@ import { ApiError, describeApiError } from '@/lib/api/client';
 import BrandLogo from '@/components/BrandLogo';
 import Notices from '@/components/Notices';
 import UserMenu from '@/features/auth/components/UserMenu';
-import { findFreeAreaRect, findFreeTablePosition, nextTableLabel } from './layoutPlacement';
+import { nextTableLabel } from './layoutPlacement';
+import PlanEditor from './PlanEditor';
+import { STARTER_AREA_RECT, findFreeAreaRect, findFreeTablePosition } from '@/features/restaurants/floorGeometry';
 
 const shapes: { value: TableShape; label: string; capacity: number }[] = [
   { value: 'square-2', label: 'Cuadrada', capacity: 2 },
@@ -84,15 +82,6 @@ const shapes: { value: TableShape; label: string; capacity: number }[] = [
   { value: 'rect-6', label: 'Rectangular', capacity: 6 },
   { value: 'large-group', label: 'Grupal', capacity: 8 },
 ];
-
-const tableStyles: Record<TableShape, string> = {
-  'square-2': 'h-12 w-12 rounded-lg',
-  'square-4': 'h-14 w-14 rounded-lg',
-  'round-4': 'h-14 w-14 rounded-full',
-  'rect-6': 'h-12 w-20 rounded-lg',
-  'rect-8': 'h-12 w-24 rounded-lg',
-  'large-group': 'h-16 w-24 rounded-xl',
-};
 
 const weekdays: { value: Weekday; label: string; dayIndex: number }[] = [
   { value: 'sunday', label: 'Domingo', dayIndex: 0 },
@@ -189,6 +178,8 @@ export default function AdminView() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [pendingUnpublish, setPendingUnpublish] = useState<ManagedRestaurant | null>(null);
+  // El plano está en modo edición: cambiar de restaurante perdería el borrador.
+  const [planEditing, setPlanEditing] = useState(false);
   const [unpublishing, setUnpublishing] = useState(false);
   const [globalError, setGlobalError] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -324,6 +315,10 @@ export default function AdminView() {
           await createAreaApi(auth.token, restaurante.id, {
             pisoId: piso.id,
             nombre: 'Principal',
+            posX: STARTER_AREA_RECT.x,
+            posY: STARTER_AREA_RECT.y,
+            ancho: STARTER_AREA_RECT.width,
+            alto: STARTER_AREA_RECT.height,
           });
         } catch {
           // El restaurante ya existe: se avisa en lugar de ignorarlo en silencio.
@@ -405,9 +400,11 @@ export default function AdminView() {
               <button
                 type="button"
                 onClick={() => setSelectorOpen((open) => !open)}
+                disabled={planEditing}
+                title={planEditing ? 'Guarda o descarta los cambios del plano primero' : undefined}
                 aria-haspopup="listbox"
                 aria-expanded={selectorOpen}
-                className="flex h-10 w-full items-center justify-between gap-2 rounded-full border border-border bg-white pl-4 pr-3 text-sm font-medium sm:w-auto sm:max-w-65 text-brand-primary transition-colors hover:border-gray-300"
+                className="flex h-10 w-full items-center justify-between gap-2 rounded-full border border-border bg-white pl-4 pr-3 text-sm font-medium sm:w-auto sm:max-w-65 text-brand-primary transition-colors hover:border-gray-300 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <span className="truncate">
                   {creating
@@ -511,6 +508,7 @@ export default function AdminView() {
               onReload={() => reloadRestaurant(selected.id)}
               onFloorChange={(floorId, update) => updateApiFloor(selected.id, floorId, update)}
               onScheduleChange={(day, changes) => updateApiSchedule(selected.id, day, changes)}
+              onPlanEditingChange={setPlanEditing}
             />
           ) : auth.token && loadState === 'loading' ? (
             <p className="py-24 text-center text-sm text-gray-500">Cargando tus restaurantes…</p>
@@ -810,6 +808,7 @@ function Editor({
   onReload,
   onFloorChange,
   onScheduleChange,
+  onPlanEditingChange,
 }: {
   restaurant: ManagedRestaurant;
   token: string;
@@ -817,6 +816,8 @@ function Editor({
   onReload: () => void | Promise<void>;
   onFloorChange: (floorId: string, update: (floor: FloorLayout) => FloorLayout) => void;
   onScheduleChange: (day: Weekday, changes: Partial<RestaurantHours>) => void;
+  /** Avisa si el plano está en modo edición (el selector de restaurante se bloquea). */
+  onPlanEditingChange: (editing: boolean) => void;
 }) {
   const dispatch = useAppDispatch();
   const [floorId, setFloorId] = useState(restaurant.layout.floors[0]?.id ?? '');
@@ -836,6 +837,18 @@ function Editor({
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(null);
+  // Mientras se edita el plano se bloquea lo que lo cambiaría por debajo (crear o borrar
+  // pisos, áreas y mesas) o haría perder el borrador (cambiar de piso, pestaña o página).
+  const [planEditing, setPlanEditing] = useState(false);
+  const handlePlanEditing = useCallback(
+    (editing: boolean) => {
+      setPlanEditing(editing);
+      onPlanEditingChange(editing);
+    },
+    [onPlanEditingChange],
+  );
+  const structureLocked = busy || planEditing;
+  const planLockedHint = planEditing ? 'Guarda o descarta los cambios del plano primero' : undefined;
 
   const runExclusive = async (action: () => Promise<void>) => {
     if (busyRef.current) return;
@@ -878,7 +891,14 @@ function Editor({
         });
         try {
           // Área por defecto para poder añadir mesas
-          await createAreaApi(token, restaurant.id, { pisoId: piso.id, nombre: 'Principal' });
+          await createAreaApi(token, restaurant.id, {
+            pisoId: piso.id,
+            nombre: 'Principal',
+            posX: STARTER_AREA_RECT.x,
+            posY: STARTER_AREA_RECT.y,
+            ancho: STARTER_AREA_RECT.width,
+            alto: STARTER_AREA_RECT.height,
+          });
           setEditorSuccess(`Piso "${nombre}" creado.`);
         } catch (err) {
           // El piso sí se creó: se avisa y se recarga en vez de mostrar «Error al crear piso».
@@ -917,6 +937,10 @@ function Editor({
     if (!floor || !areaName.trim()) return;
     setEditorError('');
     const rect = findFreeAreaRect(floor);
+    if (!rect) {
+      setEditorError('No hay espacio libre en este piso para otra área. Reduce alguna con «Editar plano».');
+      return;
+    }
     try {
       if (token) {
         await createAreaApi(token, restaurant.id, {
@@ -1027,10 +1051,19 @@ function Editor({
     setEditorError('');
     const targetArea = floor.areas?.find((area) => area.id === areaId) ?? floor.areas?.[0];
     const etiqueta = nextTableLabel(restaurant.layout.floors);
-    const position = findFreeTablePosition(floor, targetArea);
+    // Sin hueco no se crea: antes la mesa quedaba encimada con otras.
+    const position = targetArea ? findFreeTablePosition(floor, targetArea, shape) : null;
+    if (!targetArea || !position) {
+      setEditorError(
+        targetArea
+          ? `No hay espacio libre en «${targetArea.name}» para una mesa ${selectedShape.label.toLowerCase()}. Agranda el área con «Editar plano» o elige otra área.`
+          : 'Crea un área antes de añadir mesas.',
+      );
+      return;
+    }
 
     try {
-      if (token && targetArea) {
+      if (token) {
         await createTableApi(token, restaurant.id, {
           areaId: targetArea.id,
           etiqueta,
@@ -1162,10 +1195,12 @@ function Editor({
             <button
               type="button"
               onClick={() => setActionsOpen((open) => !open)}
+              disabled={planEditing}
+              title={planLockedHint}
               aria-label="Más acciones"
               aria-haspopup="menu"
               aria-expanded={actionsOpen}
-              className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-white text-brand-primary transition-colors hover:border-gray-300"
+              className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-white text-brand-primary transition-colors hover:border-gray-300 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Ellipsis className="h-5 w-5" />
             </button>
@@ -1245,8 +1280,10 @@ function Editor({
               setEditorError('');
               setEditorSuccess('');
             }}
+            disabled={planEditing && screen.value !== activeScreen}
+            title={screen.value !== activeScreen ? planLockedHint : undefined}
             aria-current={activeScreen === screen.value ? 'page' : undefined}
-            className={`-mb-px whitespace-nowrap border-b-2 pb-3 text-sm font-medium transition-colors ${
+            className={`-mb-px whitespace-nowrap border-b-2 pb-3 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
               activeScreen === screen.value
                 ? 'border-brand-primary text-brand-primary'
                 : 'border-transparent text-gray-500 hover:text-brand-primary'
@@ -1298,7 +1335,9 @@ function Editor({
                       type="button"
                       onClick={() => setFloorId(item.id)}
                       aria-pressed={active}
-                      className="h-full rounded-full pl-5 pr-3"
+                      disabled={planEditing && !active}
+                      title={!active ? planLockedHint : undefined}
+                      className="h-full rounded-full pl-5 pr-3 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {item.name}
                       <span className="ml-2 text-xs opacity-70">{item.tables.length}</span>
@@ -1314,7 +1353,7 @@ function Editor({
                             onConfirm: () => removeSelectedFloor(item.id),
                           })
                         }
-                        disabled={busy}
+                        disabled={structureLocked}
                         className="mr-2 rounded-full p-1 transition-colors hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-40"
                         title={`Eliminar ${item.name}`}
                         aria-label={`Eliminar ${item.name}`}
@@ -1329,7 +1368,8 @@ function Editor({
               <button
                 type="button"
                 onClick={() => runExclusive(newFloor)}
-                disabled={busy}
+                disabled={structureLocked}
+                title={planLockedHint}
                 className="flex h-10 items-center gap-1.5 rounded-full px-4 text-sm font-medium text-gray-500 transition-colors hover:text-brand-primary disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Plus className="h-4 w-4" /> Piso
@@ -1366,7 +1406,7 @@ function Editor({
                           onConfirm: () => removeSelectedArea(area.id),
                         })
                       }
-                      disabled={busy}
+                      disabled={structureLocked}
                       className="mr-2 rounded-full p-1 text-gray-500 transition-colors hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-40"
                       title={`Eliminar área ${area.name}`}
                       aria-label={`Eliminar área ${area.name}`}
@@ -1380,16 +1420,18 @@ function Editor({
                 <input
                   value={areaName}
                   onChange={(event) => setAreaName(event.target.value)}
-                  onKeyDown={(event) => event.key === 'Enter' && runExclusive(newArea)}
+                  onKeyDown={(event) => event.key === 'Enter' && !planEditing && runExclusive(newArea)}
+                  disabled={planEditing}
+                  title={planLockedHint}
                   placeholder="Nueva área"
                   aria-label="Nombre de la nueva área"
-                  className="h-9 w-36 rounded-full border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary"
+                  className="h-9 w-36 rounded-full border border-border bg-white px-4 text-sm outline-none focus:border-brand-primary disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 {areaName.trim() && (
                   <button
                     type="button"
                     onClick={() => runExclusive(newArea)}
-                    disabled={busy}
+                    disabled={structureLocked}
                     aria-label="Agregar área"
                     className="ml-2 flex h-9 w-9 items-center justify-center rounded-full bg-brand-primary text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-40"
                   >
@@ -1403,10 +1445,13 @@ function Editor({
             )}
 
             {floor && (
-              <Canvas
-                restaurantId={restaurant.id}
-                token={token}
+              <PlanEditor
                 floor={floor}
+                token={token}
+                locked={busy}
+                onReload={onReload}
+                onFloorChange={onFloorChange}
+                onEditingChange={handlePlanEditing}
                 onRemoveTable={(tableId) => {
                   const label = floor.tables.find((table) => table.id === tableId)?.label ?? '';
                   setConfirmation({
@@ -1415,11 +1460,6 @@ function Editor({
                     confirmLabel: 'Eliminar mesa',
                     onConfirm: () => removeSelectedTable(tableId),
                   });
-                }}
-                onFloorChange={onFloorChange}
-                onError={(message) => {
-                  setEditorSuccess('');
-                  setEditorError(message);
                 }}
               />
             )}
@@ -1466,8 +1506,9 @@ function Editor({
               </div>
               <button
                 type="button"
-                disabled={busy || placedTables >= configuredTableCount || !floor?.areas?.length}
+                disabled={structureLocked || placedTables >= configuredTableCount || !floor?.areas?.length}
                 onClick={() => runExclusive(newTable)}
+                title={planLockedHint}
                 className="mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-full bg-brand-primary text-sm font-medium text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Plus className="h-4 w-4" />
@@ -1477,6 +1518,11 @@ function Editor({
                   ? 'Agrega un área primero'
                   : 'Añadir mesa'}
               </button>
+              {planEditing && (
+                <p className="mt-3 text-sm text-gray-500">
+                  Termina la edición del plano (guarda o descarta) para añadir o eliminar elementos.
+                </p>
+              )}
             </section>
 
             <section className="border-t border-border pt-8">
@@ -2130,290 +2176,6 @@ function ReservationMethodsEditor({
           </div>
         </>
       )}
-    </section>
-  );
-}
-
-/** Distancia mínima (px) para considerar que el puntero arrastra y no solo hace clic. */
-const DRAG_THRESHOLD_PX = 4;
-
-type TableSnapshot = Pick<TableInfo, 'position' | 'areaId' | 'area'>;
-type AreaSnapshot = Partial<Pick<RestaurantArea, 'position' | 'size'>>;
-
-function Canvas({
-  restaurantId,
-  token,
-  floor,
-  onRemoveTable,
-  onFloorChange,
-  onError,
-}: {
-  restaurantId: string;
-  token: string;
-  floor: FloorLayout;
-  onRemoveTable: (tableId: string) => void;
-  onFloorChange: (floorId: string, update: (floor: FloorLayout) => FloorLayout) => void;
-  /** Se llama cuando la API rechaza un movimiento; el plano ya se revirtió. */
-  onError: (message: string) => void;
-}) {
-  const dispatch = useAppDispatch();
-  const ref = useRef<HTMLDivElement>(null);
-  // Guardados en curso por mesa/área: el último valor confirmado por la API y el
-  // número del arrastre más reciente. Si un guardado falla, se vuelve al último valor
-  // confirmado, salvo que haya un arrastre posterior (su resultado es el que manda).
-  const pending = useRef(new Map<string, { sequence: number; confirmed: unknown }>());
-
-  const point = (event: PointerEvent) => {
-    const box = ref.current!.getBoundingClientRect();
-    return {
-      x: Math.max(0, Math.min(100, ((event.clientX - box.left) / box.width) * 100)),
-      y: Math.max(0, Math.min(100, ((event.clientY - box.top) / box.height) * 100)),
-    };
-  };
-
-  const applyTable = (tableId: string, changes: TableSnapshot) => {
-    dispatch(moveTable({ restaurantId, floorId: floor.id, tableId, ...changes }));
-    onFloorChange(floor.id, (currentFloor) => ({
-      ...currentFloor,
-      tables: currentFloor.tables.map((item) => (item.id === tableId ? { ...item, ...changes } : item)),
-    }));
-  };
-
-  const applyArea = (areaId: string, changes: AreaSnapshot) => {
-    dispatch(updateArea({ restaurantId, floorId: floor.id, areaId, changes }));
-    onFloorChange(floor.id, (currentFloor) => ({
-      ...currentFloor,
-      areas: currentFloor.areas?.map((item) => (item.id === areaId ? { ...item, ...changes } : item)),
-    }));
-  };
-
-  /**
-   * Guarda en la API lo que ya se ve en pantalla. Antes el resultado se ignoraba
-   * (`void`): si la API lo rechazaba (p. ej. 409 al cambiar de área una mesa con
-   * reservas futuras), el plano mostraba algo que no estaba guardado.
-   */
-  async function persist<T>(
-    key: string,
-    origin: T,
-    applied: T,
-    request: () => Promise<unknown>,
-    revert: (to: T) => void,
-    failureMessage: string,
-  ) {
-    if (!token) return;
-    const previous = pending.current.get(key);
-    const sequence = (previous?.sequence ?? 0) + 1;
-    pending.current.set(key, { sequence, confirmed: previous ? previous.confirmed : origin });
-    try {
-      await request();
-      const current = pending.current.get(key);
-      if (!current) return;
-      if (current.sequence === sequence) pending.current.delete(key);
-      else current.confirmed = applied;
-    } catch (err) {
-      const current = pending.current.get(key);
-      if (!current || current.sequence !== sequence) return;
-      pending.current.delete(key);
-      revert(current.confirmed as T);
-      onError(err instanceof ApiError ? err.message : failureMessage);
-    }
-  }
-
-  const areaAt = (position: TableInfo['position']) =>
-    floor.areas?.find((area) =>
-      position.x >= area.position.x
-      && position.x <= area.position.x + area.size.width
-      && position.y >= area.position.y
-      && position.y <= area.position.y + area.size.height,
-    );
-
-  const moveTableFrom = (table: TableInfo, event: React.PointerEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    const origin: TableSnapshot = { position: table.position, areaId: table.areaId, area: table.area };
-    let latestPosition = table.position;
-    trackDrag(event, {
-      move: (pointer) => {
-        const position = point(pointer);
-        latestPosition = {
-          x: Math.max(4, Math.min(96, position.x)),
-          y: Math.max(5, Math.min(95, position.y)),
-        };
-        applyTable(table.id, { position: latestPosition });
-      },
-      drop: () => {
-        const destination = areaAt(latestPosition);
-        const newArea = destination && destination.id !== table.areaId ? destination : undefined;
-        const applied: TableSnapshot = {
-          position: latestPosition,
-          areaId: newArea?.id ?? table.areaId,
-          area: newArea?.name ?? table.area,
-        };
-        if (newArea) applyTable(table.id, applied);
-        void persist(
-          `table:${table.id}`,
-          origin,
-          applied,
-          () => updateTableApi(token, table.id, {
-            posX: latestPosition.x,
-            posY: latestPosition.y,
-            ...(newArea ? { areaId: newArea.id } : {}),
-          }),
-          (to) => applyTable(table.id, to),
-          `No se pudo guardar la posición de la mesa ${table.label}.`,
-        );
-      },
-      cancel: () => applyTable(table.id, origin),
-    });
-  };
-
-  const moveAreaFrom = (area: RestaurantArea, event: React.PointerEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).dataset.resize) return;
-    event.preventDefault();
-    const start = point(event.nativeEvent);
-    const origin = area.position;
-    let latestPosition = origin;
-    trackDrag(event, {
-      move: (pointer) => {
-        const now = point(pointer);
-        latestPosition = {
-          x: Math.max(0, Math.min(100 - area.size.width, origin.x + now.x - start.x)),
-          y: Math.max(0, Math.min(100 - area.size.height, origin.y + now.y - start.y)),
-        };
-        applyArea(area.id, { position: latestPosition });
-      },
-      drop: () =>
-        void persist(
-          `area-position:${area.id}`,
-          origin,
-          latestPosition,
-          () => updateAreaApi(token, area.id, { posX: latestPosition.x, posY: latestPosition.y }),
-          (to) => applyArea(area.id, { position: to }),
-          `No se pudo guardar la posición del área ${area.name}.`,
-        ),
-      cancel: () => applyArea(area.id, { position: origin }),
-    });
-  };
-
-  const resizeAreaFrom = (area: RestaurantArea, event: React.PointerEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const start = point(event.nativeEvent);
-    const origin = area.size;
-    let latestSize = origin;
-    trackDrag(event, {
-      move: (pointer) => {
-        const now = point(pointer);
-        latestSize = {
-          width: Math.max(10, Math.min(100 - area.position.x, origin.width + now.x - start.x)),
-          height: Math.max(10, Math.min(100 - area.position.y, origin.height + now.y - start.y)),
-        };
-        applyArea(area.id, { size: latestSize });
-      },
-      drop: () =>
-        void persist(
-          `area-size:${area.id}`,
-          origin,
-          latestSize,
-          () => updateAreaApi(token, area.id, { ancho: latestSize.width, alto: latestSize.height }),
-          (to) => applyArea(area.id, { size: to }),
-          `No se pudo guardar el tamaño del área ${area.name}.`,
-        ),
-      cancel: () => applyArea(area.id, { size: origin }),
-    });
-  };
-
-  /**
-   * Sigue el puntero hasta soltarlo. El arrastre empieza solo al superar
-   * DRAG_THRESHOLD_PX: un clic sin mover no cambia nada ni llama a la API (antes
-   * enviaba un PATCH y podía pasar la mesa a otra área). Si el navegador cancela el
-   * gesto, se deshace lo movido.
-   */
-  const trackDrag = (
-    start: { clientX: number; clientY: number },
-    handlers: { move: (event: PointerEvent) => void; drop: () => void; cancel: () => void },
-  ) => {
-    let dragging = false;
-    const move = (event: PointerEvent) => {
-      if (!dragging && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < DRAG_THRESHOLD_PX) return;
-      dragging = true;
-      handlers.move(event);
-    };
-    const stop = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      window.removeEventListener('pointercancel', cancel);
-    };
-    const up = () => {
-      stop();
-      if (dragging) handlers.drop();
-    };
-    const cancel = () => {
-      stop();
-      if (dragging) handlers.cancel();
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', cancel);
-  };
-
-  return (
-    <section className="min-w-0">
-      <div
-        ref={ref}
-        className="relative h-[560px] overflow-hidden rounded-2xl border border-border bg-stone-50"
-        data-plan="canvas"
-        style={{
-          backgroundImage: 'radial-gradient(#d6d3d1 1px, transparent 1px)',
-          backgroundSize: '22px 22px',
-        }}
-      >
-        {floor.areas?.map((area) => (
-          <div
-            key={area.id}
-            onPointerDown={(event) => moveAreaFrom(area, event)}
-            className="absolute cursor-move select-none rounded-xl border border-dashed border-stone-300 p-3 text-xs font-medium text-stone-500"
-            data-plan="area"
-            style={{
-              left: `${area.position.x}%`,
-              top: `${area.position.y}%`,
-              width: `${area.size.width}%`,
-              height: `${area.size.height}%`,
-              backgroundColor: area.color,
-            }}
-          >
-            <span>{area.name}</span>
-            <button
-              data-resize="true"
-              onPointerDown={(event) => resizeAreaFrom(area, event)}
-              className="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize rounded-tl bg-stone-400/60"
-              aria-label={`Cambiar tamaño de ${area.name}`}
-            />
-          </div>
-        ))}
-
-        {floor.tables.map((table) => (
-          <div
-            key={table.id}
-            className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
-            style={{ left: `${table.position.x}%`, top: `${table.position.y}%` }}
-          >
-            <button
-              onPointerDown={(event) => moveTableFrom(table, event)}
-              className={`flex touch-none flex-col items-center justify-center border-2 border-brand-primary bg-white text-xs font-semibold text-brand-primary shadow-md hover:shadow-lg ${tableStyles[table.shape]}`}
-            >
-              <span>{table.label}</span>
-              <span className="text-[10px] font-normal text-gray-500">{table.capacity} pers.</span>
-            </button>
-            <button
-              onClick={() => onRemoveTable(table.id)}
-              className="absolute -right-2 -top-2 z-20 rounded-full border border-border bg-white p-0.5 text-gray-500 shadow-sm transition-colors hover:text-red-700"
-              aria-label={`Eliminar mesa ${table.label}`}
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </div>
-        ))}
-      </div>
     </section>
   );
 }

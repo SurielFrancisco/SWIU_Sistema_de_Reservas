@@ -53,32 +53,52 @@ Al terminar cada caso con Offline o Slow 3G, regresa a **No throttling**.
 
 ## A. Admin · plano de mesas
 
-- [ ] **A1 [2] Mesas sin encimarse.** En un restaurante nuevo, pestaña «Distribución de mesas», área «Principal»: pulsa «Añadir mesa» 3 veces.
-  **Esperado:** las mesas aparecen en posiciones distintas y dentro del área (la 3.ª puede rozar a las otras porque el área por defecto es pequeña, pero no queda encima). Tras recargar (F5) siguen en el mismo lugar.
-- [ ] **A2 [2] Áreas sin encimarse.** Crea las áreas «Terraza» y «Barra».
-  **Esperado:** cada una aparece en un espacio libre, sin cubrir a «Principal» ni entre sí. Se mantiene al recargar.
+El plano está **bloqueado** por defecto. «Editar plano» activa el modo edición: mover mesas y áreas o cambiar el tamaño de un área modifica un borrador que solo se guarda con «Guardar cambios». Mesas y áreas **no pueden encimarse**: cada mesa debe caber completa dentro de su área y las áreas no pueden cruzarse.
+
+- [ ] **A1 [2] Mesas nuevas sin encimarse.** En un piso nuevo (área «Principal»), pulsa «Añadir mesa» varias veces con distintas formas.
+  **Esperado:** cada mesa aparece en un hueco libre, en filas, dentro del área y sin tocar a las demás. Tras recargar (F5) siguen en el mismo lugar. Cuando el área se llena, aparece «No hay espacio libre en «Principal»…» y **no** se crea la mesa.
+- [ ] **A2 [2] Áreas nuevas sin encimarse.** Crea las áreas «Terraza» y «Barra».
+  **Esperado:** cada una aparece en un espacio libre del plano. Si ya no hay espacio, aparece un aviso y no se crea.
 - [ ] **A3 [2] Mesa en el área elegida.** Selecciona «Terraza» y añade una mesa.
   **Esperado:** la mesa aparece dentro de «Terraza».
 - [ ] **A4 [3] Forma de la mesa.** Añade una mesa de cada tipo (Cuadrada, Redonda, Rectangular, Grupal) y recarga.
-  **Esperado:** cada mesa conserva su forma. En Network, el `POST /restaurants/:id/tables` lleva `"forma": "redonda"` (o `cuadrada`, `rectangular`, `grupal`).
+  **Esperado:** cada mesa conserva su forma y tamaño. En Network, el `POST /restaurants/:id/tables` lleva `"forma": "redonda"` (o `cuadrada`, `rectangular`, `grupal`).
 - [ ] **A5 [4] Etiquetas sin repetirse.** Con mesas M-1, M-2 y M-3, elimina M-1 y añade otra mesa.
-  **Esperado:** se crea **M-4** sin error (antes fallaba con «Ya existe una mesa con esa etiqueta»).
-- [ ] **A6 [8] Clic sin arrastrar.** Con Network abierto, haz clic sobre una mesa sin moverla. Repite sobre un área.
-  **Esperado:** no aparece ningún `PATCH /tables/...` ni `PATCH /areas/...` y nada cambia de lugar.
-- [ ] **A7 [7] Arrastre guardado.** Arrastra una mesa a otro punto de su área y suéltala.
-  **Esperado:** un `PATCH /tables/:id` con respuesta 200. Tras recargar, la mesa sigue donde la dejaste.
-- [ ] **A8 [7] Arrastre rechazado por la API.** Prepara una reserva futura en la mesa X (ver H1 o I1). Como admin, arrastra la mesa X a **otra área**.
-  **Esperado:** la mesa regresa a su lugar y área originales y aparece el mensaje «La mesa tiene reservas futuras; no se puede cambiar su capacidad o área».
-- [ ] **A9 [7] Arrastre sin conexión.** Pon Network en Offline y arrastra una mesa o un área.
-  **Esperado:** vuelve a su posición anterior y aparece un mensaje de error.
-- [ ] **A10 [13] Confirmar antes de borrar.** Pulsa la ✕ de una mesa, luego la de un área y luego la de un piso (la ✕ del piso aparece en el piso activo cuando hay más de uno).
+  **Esperado:** se crea **M-4** sin error.
+- [ ] **A6 Plano bloqueado.** Sin pulsar «Editar plano», intenta arrastrar una mesa y un área.
+  **Esperado:** nada se mueve y en Network no hay peticiones. La ✕ de una mesa aparece al pasar el cursor sobre ella.
+- [ ] **A7 Entrar en modo edición.** Pulsa «Editar plano».
+  **Esperado:** el plano se marca con un borde, aparecen las esquinas para cambiar el tamaño de las áreas y la barra muestra «Editando el plano · Sin cambios», «Salir» y «Guardar cambios» (desactivado). Quedan bloqueados: cambiar de piso, de pestaña o de restaurante, «⋯», «+ Piso», crear o borrar áreas y «Añadir mesa».
+- [ ] **A8 [8] Clic sin arrastrar.** En modo edición, haz clic sobre una mesa y sobre un área sin moverlas.
+  **Esperado:** nada cambia y el contador sigue en «Sin cambios».
+- [ ] **A9 Mover y guardar.** En modo edición, mueve una mesa dentro de su área y otra a un área distinta.
+  **Esperado:** la barra indica «2 cambios sin guardar» y en Network **no** hay peticiones todavía. Pulsa «Guardar cambios»: aparecen los `PATCH /tables/:id` (el de la mesa que cambió de área lleva `areaId`), el aviso «Plano guardado: 2 cambios» y el plano vuelve a quedar bloqueado. Tras recargar, todo sigue donde lo dejaste.
+- [ ] **A10 No encimar mesas.** En modo edición, suelta una mesa encima de otra, sobre el borde de su área y fuera de cualquier área.
+  **Esperado:** en cada caso la mesa **regresa** a donde estaba y aparece un mensaje que explica el motivo («…se encima con la mesa M-2», «…no cabe completa dentro del área…», «…debe quedar dentro de un área»).
+- [ ] **A11 Mover un área con sus mesas.** En modo edición, arrastra un área a un espacio libre.
+  **Esperado:** sus mesas se mueven con ella. Si la sueltas encima de otra área, regresa con sus mesas y aparece «No se puede mover «…» ahí: se encima con el área «…»».
+- [ ] **A12 Cambiar el tamaño de un área.** En modo edición, arrastra la esquina inferior derecha de un área para agrandarla. Luego intenta achicarla hasta dejar fuera una mesa, y también hasta tocar otra área.
+  **Esperado:** agrandar funciona; en los otros dos casos el área vuelve a su tamaño y aparece ««…» no puede quedar de ese tamaño: …».
+- [ ] **A13 Descartar.** En modo edición, mueve algo y pulsa «Descartar».
+  **Esperado:** pide confirmación («¿Descartar el cambio?»). «Seguir editando» conserva el borrador; «Descartar» devuelve el plano a lo guardado y sale del modo edición.
+- [ ] **A14 Plano ya encimado (como el de antes).** Abre un piso que tenga mesas o áreas encimadas, creadas antes de este cambio.
+  **Esperado:** en modo lectura, la barra avisa cuántos elementos están encimados. En modo edición se marcan en rojo (al pasar el cursor se ve el motivo), aparece «Acomodar automáticamente» y «Guardar cambios» está desactivado. Pulsa «Acomodar automáticamente»: las áreas encimadas se reubican con sus mesas y las mesas que no cabían pasan al hueco libre más cercano. Si algo no se puede resolver, el mensaje dice qué (p. ej. «agranda el área»). Revisa y guarda.
+- [ ] **A15 Error al guardar.** En modo edición, mueve una mesa, pon Network en Offline y pulsa «Guardar cambios».
+  **Esperado:** el mensaje indica cuántos cambios se guardaron y cuáles fallaron; el plano **sigue** en modo edición con los cambios pendientes. Vuelve a en línea y guarda de nuevo.
+- [ ] **A16 Cambio de área rechazado por la API.** Prepara una reserva futura en la mesa X (ver H1 o I1). En modo edición, mueve la mesa X a **otra área** y guarda.
+  **Esperado:** «Mesa X: La mesa tiene reservas futuras; no se puede cambiar su capacidad o área»; ese cambio queda pendiente y los demás se guardan.
+- [ ] **A17 Aviso al salir con cambios.** En modo edición, mueve algo e intenta recargar o cerrar la pestaña.
+  **Esperado:** el navegador pide confirmación para salir.
+- [ ] **A18 [13] Confirmar antes de borrar.** Fuera del modo edición, pulsa la ✕ de una mesa, luego la de un área y luego la de un piso (la ✕ del piso aparece en el piso activo cuando hay más de uno).
   **Esperado:** en los tres casos se abre un diálogo que explica qué pasará. «Cancelar» o Escape no borran nada; el botón rojo sí.
-- [ ] **A11 [13] Piso con mesas.** Intenta eliminar un piso que tenga mesas.
+- [ ] **A19 [13] Piso con mesas.** Intenta eliminar un piso que tenga mesas.
   **Esperado:** tras confirmar, aparece el mensaje de la API («El piso tiene mesas…») y el piso sigue ahí.
-- [ ] **A12 [12] Doble clic en «Añadir mesa».** Con Slow 3G, haz doble clic rápido en «Añadir mesa».
+- [ ] **A20 [12] Doble clic en «Añadir mesa».** Con Slow 3G, haz doble clic rápido en «Añadir mesa».
   **Esperado:** se crea una sola mesa y el botón queda desactivado mientras se guarda.
-- [ ] **A13 [12] Nombre de piso libre.** Crea «Piso 2» y «Piso 3», elimina «Piso 2» y pulsa «+ Piso».
+- [ ] **A21 [12] Nombre de piso libre.** Crea «Piso 2» y «Piso 3», elimina «Piso 2» y pulsa «+ Piso».
   **Esperado:** se crea un piso sin error 409 y queda seleccionado.
+- [ ] **A22 Mismo plano en todas las vistas.** Compara el plano del admin con el del cliente (`/restaurant/:id`) y con recepción (plano de mesas).
+  **Esperado:** las tres vistas usan la misma proporción (4:3) y las mesas no se enciman en ninguna.
 
 ## B. Admin · restaurante
 
