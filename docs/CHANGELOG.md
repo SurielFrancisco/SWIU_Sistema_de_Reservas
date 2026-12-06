@@ -30,6 +30,8 @@ Agrega una fila a la tabla de la versión activa (o crea una nueva sección si i
 
 | Fecha | Tipo | Área | Descripción | Archivos clave |
 |---|---|---|---|---|
+| 2026-12-06 | `fix` | `admin` | El campo «Límite de mesas» muestra el límite del restaurante seleccionado; antes conservaba el del restaurante anterior y «Guardar» lo escribía en el nuevo | `AdminView.tsx` |
+| 2026-12-06 | `fix` | `reception` | La consola consulta las reservas de un día (hoy por defecto, en la zona del restaurante) con selector de fecha, e incluye las que siguen en el salón; antes recibía las 100 más antiguas y las de hoy podían no aparecer. Las horas se muestran en la zona del restaurante | `ReceptionView.tsx`, `reservations.ts`, `date.ts` |
 | 2026-12-06 | `fix` | `admin` | Las mesas y áreas nuevas se colocan en un hueco libre (la mesa dentro de su área) en lugar de encimarse en la posición por defecto de la base de datos | `layoutPlacement.ts`, `AdminView.tsx`, `structure.ts` |
 | 2026-12-06 | `fix` | `admin` | La forma de la mesa se guarda con el vocabulario de la API (`cuadrada`, `redonda`, `rectangular`, `grupal`) y se lee correctamente, incluidas las mesas guardadas antes con el código interno | `restaurants.ts`, `AdminView.tsx` |
 | 2026-12-06 | `fix` | `admin` | La etiqueta de una mesa nueva parte del número `M-n` más alto en uso, para evitar el 409 por etiqueta repetida tras borrar una mesa | `layoutPlacement.ts`, `AdminView.tsx` |

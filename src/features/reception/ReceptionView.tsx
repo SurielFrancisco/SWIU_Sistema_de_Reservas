@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '@/app/hooks';
@@ -15,6 +15,7 @@ import {
 import { getPublicRestaurant, getRestaurant, mapManagedRestaurant, updateTableStatus } from '@/lib/api/restaurants';
 import type { ManagedRestaurant, TableInfo, TableStatus } from '@/features/restaurants/types';
 import { ApiError } from '@/lib/api/client';
+import { getDateInTimeZone } from '@/lib/date';
 import Notices from '@/components/Notices';
 import {
   Dialog,
@@ -32,6 +33,9 @@ import {
 } from '@/features/operations/components';
 
 type ReservationFilter = 'active' | 'upcoming' | 'in-room' | 'history' | 'all';
+
+/** Máximo que acepta la API por consulta (`?limit=`). */
+const RESERVATIONS_LIMIT = 200;
 
 /** Estado de una reserva: punto de color + texto. */
 const reservationStates: Record<string, { label: string; dot: string }> = {
@@ -58,6 +62,12 @@ export default function ReceptionView() {
   const [actionSuccess, setActionSuccess] = useState('');
   const [view, setView] = useState<'reservations' | 'plan'>('reservations');
   const [reservationFilter, setReservationFilter] = useState<ReservationFilter>('active');
+  // Zona horaria del restaurante: define qué día es "hoy" y cómo se muestran las horas.
+  const [timeZone, setTimeZone] = useState<string | null>(null);
+  // Día consultado (YYYY-MM-DD, local del restaurante). `null` = hoy.
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [listTruncated, setListTruncated] = useState(false);
+  const latestRequest = useRef(0);
 
   // Modales
   const [showWalkInModal, setShowWalkInModal] = useState(false);
@@ -73,23 +83,41 @@ export default function ReceptionView() {
 
   const loadData = useCallback(async () => {
     if (!restaurantId) return;
+    const requestId = ++latestRequest.current;
     setError('');
     try {
       if (auth.token) {
         const { restaurante } = await getRestaurant(restaurantId, auth.token);
+        if (requestId !== latestRequest.current) return;
         setRestaurantData(mapManagedRestaurant(restaurante, auth.email));
-        const { reservas } = await getRestaurantReservations(auth.token, restaurantId);
-        setReservations(reservas);
+        setTimeZone(restaurante.zonaHoraria);
+
+        // Sin `date`, la API devolvía las 100 reservas MÁS ANTIGUAS del restaurante:
+        // con historial suficiente, las de hoy no aparecían. Se consulta un día concreto.
+        const today = getDateInTimeZone(restaurante.zonaHoraria);
+        const day = selectedDate ?? today;
+        const [ofDay, inRoom] = await Promise.all([
+          getRestaurantReservations(auth.token, restaurantId, { date: day, limit: RESERVATIONS_LIMIT }),
+          // Hoy también se muestran los grupos que siguen en el salón aunque hayan
+          // llegado otro día (p. ej. entraron antes de medianoche).
+          day === today
+            ? getRestaurantReservations(auth.token, restaurantId, { estado: 'CHECKED_IN', limit: RESERVATIONS_LIMIT })
+            : Promise.resolve({ reservas: [] as StaffReservation[] }),
+        ]);
+        if (requestId !== latestRequest.current) return;
+        const byId = new Map([...ofDay.reservas, ...inRoom.reservas].map((r) => [r.id, r]));
+        setReservations([...byId.values()].sort((a, b) => a.inicio.localeCompare(b.inicio)));
+        setListTruncated(ofDay.reservas.length >= RESERVATIONS_LIMIT);
       } else {
         const { restaurante } = await getPublicRestaurant(restaurantId);
         setRestaurantData(mapManagedRestaurant(restaurante, ''));
       }
     } catch (requestError) {
-      if (requestError instanceof ApiError) {
+      if (requestId === latestRequest.current && requestError instanceof ApiError) {
         setError(requestError.message);
       }
     }
-  }, [auth.email, auth.token, restaurantId]);
+  }, [auth.email, auth.token, restaurantId, selectedDate]);
 
   useEffect(() => {
     loadData();
@@ -234,6 +262,10 @@ export default function ReceptionView() {
   }
 
   const allFloorTables = floor.tables;
+  const today = getDateInTimeZone(timeZone);
+  const viewedDate = selectedDate ?? today;
+  const isToday = viewedDate === today;
+  const zoneOption = timeZone ? { timeZone } : {};
 
   const activeCount = reservations.filter((r) => r.estado === 'UPCOMING' || r.estado === 'CHECKED_IN').length;
   const filters: Array<{ value: ReservationFilter; label: string; count: number }> = [
@@ -349,15 +381,40 @@ export default function ReceptionView() {
               );
             })}
           </div>
-            <button type="button" onClick={loadData} className={secondaryButton}>
-              Actualizar
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="reception-date" className="sr-only">
+                Fecha de las reservas
+              </label>
+              <input
+                id="reception-date"
+                type="date"
+                value={viewedDate}
+                onChange={(event) => setSelectedDate(event.target.value || null)}
+                className="h-11 rounded-full border border-border bg-white px-4 text-sm outline-none transition-colors focus:border-brand-primary"
+              />
+              {!isToday && (
+                <button type="button" onClick={() => setSelectedDate(null)} className={secondaryButton}>
+                  Hoy
+                </button>
+              )}
+              <button type="button" onClick={loadData} className={secondaryButton}>
+                Actualizar
+              </button>
+            </div>
           </div>
+
+          {listTruncated && (
+            <p className="mb-4 text-sm text-amber-700">
+              Se muestran las primeras {RESERVATIONS_LIMIT} reservas de este día.
+            </p>
+          )}
 
           {visibleReservations.length === 0 ? (
             <p className="py-12 text-center text-sm text-gray-500">
               {reservations.length === 0
-                ? 'No hay reservas registradas para este restaurante.'
+                ? isToday
+                  ? 'No hay reservas para hoy.'
+                  : 'No hay reservas para este día.'
                 : 'No hay reservas en esta categoría.'}
             </p>
           ) : (
@@ -376,8 +433,8 @@ export default function ReceptionView() {
                 <tbody className="divide-y divide-border">
                   {visibleReservations.map((r) => {
                     const fechaObj = new Date(r.inicio);
-                    const horaStr = fechaObj.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
-                    const fechaStr = fechaObj.toLocaleDateString('es-MX');
+                    const horaStr = fechaObj.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', ...zoneOption });
+                    const fechaStr = fechaObj.toLocaleDateString('es-MX', zoneOption);
                     const mesasStr = r.mesas.map((m) => m.mesa?.etiqueta).filter(Boolean).join(', ') || 'Auto';
                     const nombreCliente = r.cliente?.nombre ?? r.nombreInvitado ?? 'Sin nombre';
                     const state = reservationStates[r.estado];

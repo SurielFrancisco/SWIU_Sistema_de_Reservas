@@ -76,11 +76,12 @@ export const getMyReservations = (token: string) =>
 export const getRestaurantReservations = (
   token: string,
   restaurantId: string,
-  params: { date?: string; estado?: string } = {},
+  params: { date?: string; estado?: string; limit?: number } = {},
 ) => {
   const query = new URLSearchParams();
   if (params.date) query.set('date', params.date);
   if (params.estado) query.set('estado', params.estado);
+  if (params.limit) query.set('limit', String(params.limit));
   const suffix = query.toString() ? `?${query.toString()}` : '';
   return apiFetch<{ reservas: StaffReservation[] }>(`/restaurants/${restaurantId}/reservations${suffix}`, { token });
 };

@@ -12,6 +12,16 @@ export const getLocalTime = (date = new Date()) => {
   return `${hours}:${minutes}`;
 };
 
+/** Fecha `YYYY-MM-DD` en la zona horaria indicada (la del restaurante), no en la del navegador. */
+export const getDateInTimeZone = (timeZone: string | null | undefined, date = new Date()) => {
+  if (!timeZone) return getLocalDate(date);
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+  } catch {
+    return getLocalDate(date);
+  }
+};
+
 export const getNextReservationSlot = (date = new Date()) => {
   const nextSlot = new Date(date);
   const minutes = nextSlot.getMinutes();

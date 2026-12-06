@@ -27,7 +27,7 @@ Este documento registra las rutas que consume el frontend durante la iteración 
 | Horarios: consultar / guardar | `GET/PUT /restaurants/:id/hours` | Sí (ADMIN) | `{ horarios: [{ diaSemana, apertura, cierre }] }` | `{ horarios }` | `AdminView` |
 | Modalidades de reserva | `GET/PUT /restaurants/:id/reservation-methods` | Sí (ADMIN) | `{ modalidades: [{ codigo, activa }] }` | `{ modalidades }` | `AdminView` |
 | Personal: listar / crear / editar | `GET/POST /restaurants/:id/employees`, `PATCH /employees/:id` | Sí (ADMIN) | `{ nombre, email, password, rol }` | `{ empleado }` / `{ empleados }` | `AdminView` |
-| Reservas operativas (recepción) | `GET /restaurants/:id/reservations` | Sí (ADMIN/RECEP) | Query: `date?, estado?` | `{ reservas: StaffReservation[] }` | `ReceptionView` |
+| Reservas operativas (recepción) | `GET /restaurants/:id/reservations` | Sí (ADMIN/RECEP) | Query: `date?, estado?, limit?` (máx. 200). Recepción consulta siempre un día (`date`, hoy por defecto en la zona del restaurante) y, para hoy, además `estado=CHECKED_IN` | `{ reservas: StaffReservation[] }` | `ReceptionView` |
 | Check-in de reserva | `POST /reservations/:id/check-in` | Sí (ADMIN/RECEP) | — | `{ reserva, llegadaTardia }` | `ReceptionView` |
 | Completar reserva | `POST /reservations/:id/complete` | Sí (ADMIN/RECEP) | — | `{ reserva, reputacion }` | `ReceptionView` |
 | Marcar No-show | `POST /reservations/:id/noshow` | Sí (ADMIN/RECEP) | — (tras 15 min) | `{ reserva, reputacion }` | `ReceptionView` |

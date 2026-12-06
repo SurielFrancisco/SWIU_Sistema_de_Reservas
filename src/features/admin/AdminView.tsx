@@ -637,7 +637,10 @@ function Editor({
   const [actionsOpen, setActionsOpen] = useState(false);
   const [editorError, setEditorError] = useState('');
   const [editorSuccess, setEditorSuccess] = useState('');
-  const [tableCapacity, setTableCapacity] = useState(restaurant.tableCount ?? 500);
+  // Lo que el admin escribe en "Límite de mesas", ligado al restaurante en que lo escribió.
+  // El Editor no se vuelve a montar al cambiar de restaurante: sin este vínculo, el campo
+  // conservaba el límite del restaurante anterior y "Guardar" lo escribía en el nuevo.
+  const [capacityDraft, setCapacityDraft] = useState<{ restaurantId: string; value: number } | null>(null);
 
   const floor = restaurant.layout.floors.find((item) => item.id === floorId) || restaurant.layout.floors[0];
   useEffect(() => {
@@ -788,6 +791,9 @@ function Editor({
   };
 
   const configuredTableCount = restaurant.tableCount ?? 12;
+  const tableCapacity =
+    capacityDraft?.restaurantId === restaurant.id ? capacityDraft.value : configuredTableCount;
+  const setTableCapacity = (value: number) => setCapacityDraft({ restaurantId: restaurant.id, value });
   const placedTables = restaurant.layout.floors.reduce((total, item) => total + item.tables.length, 0);
 
   const newTable = async () => {
@@ -857,6 +863,8 @@ function Editor({
         await updateRestaurantApi(token, restaurant.id, { limiteMesas: tableCapacity });
         setEditorSuccess(`Capacidad actualizada a ${tableCapacity} mesas.`);
         await onReload();
+        // Ya guardado: el campo vuelve a mostrar el valor confirmado por la API.
+        setCapacityDraft(null);
       } else {
         setEditorSuccess(`Capacidad configurada en ${tableCapacity} mesas.`);
       }
