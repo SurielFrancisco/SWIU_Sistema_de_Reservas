@@ -373,6 +373,7 @@ export default function BookingForm({
         dispatch(addReservation({
           id: reserva.id,
           restaurantId: reserva.restauranteId,
+          restaurantName: reserva.restaurante?.nombre ?? restaurantName ?? managedRestaurant?.name,
           floorId: draft.floorId,
           tableId: saved?.mesaId ?? draft.selectedTableId,
           tableLabel: saved?.mesa?.etiqueta ?? selectedTableInfo.label,

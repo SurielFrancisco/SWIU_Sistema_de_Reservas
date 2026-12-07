@@ -1,20 +1,41 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '@/app/hooks';
 import { cancelReservation, hydrateReservations } from '../store/reservationsSlice';
 import { cancelReservation as cancelReservationApi, getMyReservations, mapReservation } from '@/lib/api/reservations';
 import { ApiError, describeApiError } from '@/lib/api/client';
-import { CalendarDays, Clock, Users, MapPin, XCircle, User, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { CalendarDays, Clock, Users, MapPin, XCircle, User, CheckCircle2, AlertTriangle, Utensils } from 'lucide-react';
+import type { ReservationDetails } from '../types';
 import { motion, AnimatePresence } from 'framer-motion';
+
+/** Restaurante de la reserva: nombre con enlace a su página de reservas. */
+function RestaurantName({ reservation, muted = false }: { reservation: ReservationDetails; muted?: boolean }) {
+  if (!reservation.restaurantName) return null;
+  return (
+    <Link
+      to={`/restaurant/${reservation.restaurantId}`}
+      className={`mb-4 inline-flex max-w-full items-center gap-2 font-serif text-lg font-medium transition-colors hover:underline ${
+        muted ? 'text-gray-500' : 'text-brand-primary'
+      }`}
+      title={`Ver ${reservation.restaurantName}`}
+    >
+      <Utensils className="h-4 w-4 shrink-0 opacity-60" aria-hidden="true" />
+      <span className="truncate">{reservation.restaurantName}</span>
+    </Link>
+  );
+}
 
 export default function ReservationsList() {
   const dispatch = useAppDispatch();
   const reservations = useAppSelector((state) => state.reservations.reservations);
   const token = useAppSelector((state) => state.auth.token);
+  const userName = useAppSelector((state) => state.auth.userName);
 
   const [reservationToCancel, setReservationToCancel] = useState<string | null>(null);
   const cancelDialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
+  const cancelTarget = reservations.find((item) => item.id === reservationToCancel);
   const upcomingReservations = reservations.filter(
     (r) => r.status === 'upcoming' || r.status === 'checked_in' || r.status === 'pending_payment',
   );
@@ -67,7 +88,7 @@ export default function ReservationsList() {
       setCancelBlocked(conflict);
       if (conflict && token) {
         getMyReservations(token)
-          .then(({ reservas }) => dispatch(hydrateReservations(reservas.map(mapReservation))))
+          .then(({ reservas }) => dispatch(hydrateReservations(reservas.map((item) => mapReservation(item, userName)))))
           .catch(() => undefined);
       }
     } finally {
@@ -126,7 +147,9 @@ export default function ReservationsList() {
                         className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-shadow relative overflow-hidden group"
                       >
                         <div className="absolute top-0 left-0 w-1 h-full bg-emerald-500" />
-                        
+
+                        <RestaurantName reservation={res} />
+
                         <div className="flex justify-between items-start mb-4">
                           <div>
                             {res.status === 'checked_in' ? (
@@ -203,6 +226,7 @@ export default function ReservationsList() {
                   <div className="grid gap-6 opacity-85" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))' }}>
                     {pastOrCancelled.map((res) => (
                       <div key={res.id} className="bg-gray-50 p-6 rounded-2xl border border-gray-200">
+                        <RestaurantName reservation={res} muted />
                         <div className="flex justify-between items-start mb-4">
                           <div>
                             {res.status === 'completed' ? (
@@ -264,6 +288,9 @@ export default function ReservationsList() {
                 ¿Cancelar Reserva?
               </h2>
               <p className={`text-gray-500 text-sm ${cancelError ? 'mb-4' : 'mb-8'}`}>
+                {cancelTarget
+                  ? `${cancelTarget.restaurantName ? `Tu reserva en ${cancelTarget.restaurantName}` : 'Tu reserva'} del ${cancelTarget.date} a las ${cancelTarget.time}. `
+                  : ''}
                 Esta acción liberará la mesa de forma definitiva.
               </p>
 

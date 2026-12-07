@@ -52,7 +52,11 @@ const statusMap: Record<string, ReservationDetails['status']> = {
   PENDING_PAYMENT: 'pending_payment',
 };
 
-export function mapReservation(api: ApiReservation): ReservationDetails {
+/**
+ * `ownerName`: nombre de quien consulta sus propias reservas. `/reservations/mine` no incluye al
+ * cliente, así que sin él la tarjeta quedaba con el nombre en blanco al recargar la página.
+ */
+export function mapReservation(api: ApiReservation, ownerName = ''): ReservationDetails {
   const formatted = formatDate(api.inicio, api.restaurante?.zonaHoraria);
   const backendMethod = api.condiciones?.modalidad;
   const reservationMethod = (Object.keys(methodMap) as ReservationMethod[]).find(
@@ -61,6 +65,7 @@ export function mapReservation(api: ApiReservation): ReservationDetails {
   return {
     id: api.id,
     restaurantId: api.restauranteId,
+    restaurantName: api.restaurante?.nombre,
     floorId: '',
     tableId: api.mesas[0]?.mesaId ?? '',
     tableLabel: api.mesas.map((m) => m.mesa?.etiqueta).filter(Boolean).join(', ') || 'Asignada automáticamente',
@@ -68,7 +73,7 @@ export function mapReservation(api: ApiReservation): ReservationDetails {
     time: formatted.time,
     durationMinutes: api.duracionMin,
     guests: api.personas,
-    customerName: api.cliente?.nombre ?? api.nombreInvitado ?? '',
+    customerName: api.cliente?.nombre ?? api.nombreInvitado ?? ownerName,
     status: statusMap[api.estado] ?? 'upcoming',
     reservationMethod,
   };

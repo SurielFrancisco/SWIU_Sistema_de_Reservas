@@ -117,7 +117,7 @@ function SessionSync() {
         if (role === 'customer') {
           try {
             const { reservas } = await getMyReservations(token);
-            if (!cancelled) dispatch(hydrateReservations(reservas.map(mapReservation)));
+            if (!cancelled) dispatch(hydrateReservations(reservas.map((item) => mapReservation(item, user.nombre))));
           } catch {
             // Sin conexión se conserva la copia local; no es motivo para cerrar la sesión.
           }

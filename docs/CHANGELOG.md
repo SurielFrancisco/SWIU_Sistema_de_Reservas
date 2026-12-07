@@ -30,6 +30,8 @@ Agrega una fila a la tabla de la versión activa (o crea una nueva sección si i
 
 | Fecha | Tipo | Área | Descripción | Archivos clave |
 |---|---|---|---|---|
+| 2026-12-07 | `feat` | `reservations` | Las tarjetas de «Mis reservas» (próximas e historial) muestran el restaurante, con enlace a su página, y el diálogo de cancelación indica de qué reserva se trata. El nombre sale de `restaurante.nombre`, que la API ya enviaba | `ReservationsList.tsx`, `reservations.ts`, `BookingForm.tsx`, `types.ts` |
+| 2026-12-07 | `fix` | `reservations` | Tras recargar, la tarjeta de «Mis reservas» dejaba en blanco el nombre de la persona porque `/reservations/mine` no incluye al cliente; ahora se usa el nombre de la sesión | `reservations.ts`, `App.tsx`, `ReservationsList.tsx` |
 | 2026-12-07 | `fix` | `admin` | «Límite de mesas» pasa a campo de texto numérico sin flechas: se puede vaciar y escribir cualquier valor con el teclado (antes al borrarlo quedaba en 0), la rueda del mouse no lo cambia, se valida (1 a 500 y no menos que las mesas colocadas) y Enter guarda | `AdminView.tsx` |
 | 2026-12-06 | `fix` | `booking` | El selector de pisos del plano del cliente pasa a una fila encima del plano (con `aria-pressed`): flotaba sobre él en columna y, con varios pisos, tapaba mesas | `TableMapContainer.tsx` |
 | 2026-12-06 | `fix` | `admin` | El restaurante abierto en el panel se guarda en la URL (`?restaurante=<id>`): al recargar ya no vuelve al primero de la lista | `AdminView.tsx` |

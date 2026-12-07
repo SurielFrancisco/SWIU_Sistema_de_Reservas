@@ -6,6 +6,8 @@ export type PaymentStatus = 'paid' | 'not-paid';
 export interface ReservationDetails {
   id: string;
   restaurantId: string;
+  /** Nombre del restaurante, para identificarlo en «Mis reservas» (puede faltar en copias antiguas). */
+  restaurantName?: string;
   floorId: string;
   tableId: string;
   tableLabel: string;
