@@ -30,6 +30,7 @@ Agrega una fila a la tabla de la versión activa (o crea una nueva sección si i
 
 | Fecha | Tipo | Área | Descripción | Archivos clave |
 |---|---|---|---|---|
+| 2026-12-07 | `fix` | `admin` | «Límite de mesas» pasa a campo de texto numérico sin flechas: se puede vaciar y escribir cualquier valor con el teclado (antes al borrarlo quedaba en 0), la rueda del mouse no lo cambia, se valida (1 a 500 y no menos que las mesas colocadas) y Enter guarda | `AdminView.tsx` |
 | 2026-12-06 | `fix` | `booking` | El selector de pisos del plano del cliente pasa a una fila encima del plano (con `aria-pressed`): flotaba sobre él en columna y, con varios pisos, tapaba mesas | `TableMapContainer.tsx` |
 | 2026-12-06 | `fix` | `admin` | El restaurante abierto en el panel se guarda en la URL (`?restaurante=<id>`): al recargar ya no vuelve al primero de la lista | `AdminView.tsx` |
 | 2026-12-06 | `fix` | `reception` | Recepción y mesero muestran un aviso fijo «La información puede no estar actualizada…» con «Reintentar» cuando la carga falla pero hay datos de la sesión; la lista de recepción dice «No se pudieron cargar las reservas» en vez de «No hay reservas para hoy» | `operations/components.tsx`, `ReceptionView.tsx`, `WaiterView.tsx` |

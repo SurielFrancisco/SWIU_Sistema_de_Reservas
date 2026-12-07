@@ -838,7 +838,8 @@ function Editor({
   // Lo que el admin escribe en "Límite de mesas", ligado al restaurante en que lo escribió.
   // El Editor no se vuelve a montar al cambiar de restaurante: sin este vínculo, el campo
   // conservaba el límite del restaurante anterior y "Guardar" lo escribía en el nuevo.
-  const [capacityDraft, setCapacityDraft] = useState<{ restaurantId: string; value: number } | null>(null);
+  // Se guarda como texto para poder dejar el campo vacío mientras se escribe.
+  const [capacityDraft, setCapacityDraft] = useState<{ restaurantId: string; value: string } | null>(null);
   // Una acción de estructura a la vez: un doble clic ya no crea dos mesas (la segunda
   // chocaba por etiqueta repetida) ni repite borrados.
   const [busy, setBusy] = useState(false);
@@ -1048,10 +1049,25 @@ function Editor({
   };
 
   const configuredTableCount = restaurant.tableCount ?? 12;
-  const tableCapacity =
-    capacityDraft?.restaurantId === restaurant.id ? capacityDraft.value : configuredTableCount;
-  const setTableCapacity = (value: number) => setCapacityDraft({ restaurantId: restaurant.id, value });
   const placedTables = restaurant.layout.floors.reduce((total, item) => total + item.tables.length, 0);
+  const capacityText =
+    capacityDraft?.restaurantId === restaurant.id ? capacityDraft.value : String(configuredTableCount);
+  const tableCapacity = capacityText === '' ? Number.NaN : Number(capacityText);
+  const capacityProblem =
+    capacityText === ''
+      ? 'Escribe el límite de mesas.'
+      : tableCapacity < Math.max(1, placedTables)
+        ? placedTables > 0
+          ? `Debe ser mayor o igual a las ${placedTables} mesas ya colocadas.`
+          : 'El límite debe ser al menos 1 mesa.'
+        : tableCapacity > 500
+          ? 'El límite máximo es de 500 mesas.'
+          : '';
+  // Solo dígitos (máx. 3). Antes era un campo numérico: al borrarlo se convertía en 0 y no
+  // se podía escribir otro valor limpio con el teclado; además las flechas y la rueda del
+  // mouse lo cambiaban sin querer.
+  const setTableCapacity = (raw: string) =>
+    setCapacityDraft({ restaurantId: restaurant.id, value: raw.replace(/\D/g, '').slice(0, 3) });
 
   const newTable = async () => {
     if (!floor) return;
@@ -1120,8 +1136,8 @@ function Editor({
   const saveTableCapacity = async () => {
     setEditorError('');
     setEditorSuccess('');
-    if (tableCapacity < 1) {
-      setEditorError('El límite debe ser al menos 1 mesa.');
+    if (capacityProblem) {
+      setEditorError(capacityProblem);
       return;
     }
     try {
@@ -1555,25 +1571,28 @@ function Editor({
               <div className="flex gap-2">
                 <input
                   id="table-capacity"
-                  type="number"
-                  min={Math.max(1, placedTables)}
-                  max={500}
-                  value={tableCapacity}
-                  onChange={(event) => setTableCapacity(Number(event.target.value))}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={capacityText}
+                  onChange={(event) => setTableCapacity(event.target.value)}
+                  onKeyDown={(event) => event.key === 'Enter' && !capacityProblem && saveTableCapacity()}
+                  aria-invalid={Boolean(capacityProblem)}
+                  aria-describedby={capacityProblem ? 'table-capacity-error' : undefined}
                   className="h-11 min-w-0 flex-1 rounded-full border border-border bg-white px-5 text-sm outline-none focus:border-brand-primary"
                 />
                 <button
                   type="button"
                   onClick={saveTableCapacity}
-                  disabled={tableCapacity < placedTables}
+                  disabled={Boolean(capacityProblem)}
                   className="h-11 rounded-full border border-border bg-white px-5 text-sm font-medium text-brand-primary transition-colors hover:border-gray-300 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Guardar
                 </button>
               </div>
-              {tableCapacity < placedTables && (
-                <p className="mt-2 text-sm text-red-700">
-                  Debe ser mayor o igual a las {placedTables} mesas ya colocadas.
+              {capacityProblem && (
+                <p id="table-capacity-error" className="mt-2 text-sm text-red-700">
+                  {capacityProblem}
                 </p>
               )}
             </section>
