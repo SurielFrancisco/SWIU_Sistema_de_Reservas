@@ -10,6 +10,7 @@ import {
   FloorTabs,
   LoadingState,
   OperationsHeader,
+  StaleDataNotice,
   PageTitle,
   StatsRow,
   TableStatusPicker,
@@ -156,6 +157,16 @@ export default function WaiterView() {
           title="Mesas del salón"
           description="Marca cuándo una mesa se libera, está ocupada o queda fuera de servicio."
         />
+
+        {loadFailure && (
+          <StaleDataNotice
+            detail={loadFailure}
+            onRetry={() => {
+              setLoadFailure('');
+              void loadData();
+            }}
+          />
+        )}
 
         <Notices
           error={error}

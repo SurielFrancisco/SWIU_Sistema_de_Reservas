@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Building2,
@@ -167,15 +167,22 @@ export default function AdminView() {
   const dispatch = useAppDispatch();
   const auth = useAppSelector((state) => state.auth);
   const [selectorOpen, setSelectorOpen] = useState(false);
-  const localRestaurants = useAppSelector((state) =>
-    state.admin.restaurants.filter((item) => item.ownerEmail === auth.email),
+  // El filtro va fuera del selector: devolver un arreglo nuevo en cada llamada hacía que
+  // React-Redux volviera a renderizar el panel con cualquier cambio del store.
+  const storedRestaurants = useAppSelector((state) => state.admin.restaurants);
+  const localRestaurants = useMemo(
+    () => storedRestaurants.filter((item) => item.ownerEmail === auth.email),
+    [auth.email, storedRestaurants],
   );
 
   const [apiRestaurants, setApiRestaurants] = useState<ManagedRestaurant[]>([]);
   // Estado de la carga inicial de la lista: antes un fallo se ignoraba en silencio.
   const [loadState, setLoadState] = useState<'loading' | 'error' | 'ready'>('loading');
   const [loadError, setLoadError] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // El restaurante abierto vive en la URL (?restaurante=<id>): antes, al recargar, el panel
+  // volvía al primero de la lista.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get('restaurante'));
   const [creating, setCreating] = useState(false);
   const [pendingUnpublish, setPendingUnpublish] = useState<ManagedRestaurant | null>(null);
   // El plano está en modo edición: cambiar de restaurante perdería el borrador.
@@ -224,6 +231,11 @@ export default function AdminView() {
   // ya no sustituye en silencio a la lista cuando la API falla o todavía no responde.
   const restaurants = auth.token ? apiRestaurants : localRestaurants;
   const selected = restaurants.find((item) => item.id === selectedId) ?? restaurants[0] ?? null;
+  const selectedRestaurantId = selected?.id;
+  useEffect(() => {
+    if (!selectedRestaurantId || searchParams.get('restaurante') === selectedRestaurantId) return;
+    setSearchParams({ restaurante: selectedRestaurantId }, { replace: true });
+  }, [searchParams, selectedRestaurantId, setSearchParams]);
 
   /**
    * Carga completa: lista y detalle de cada restaurante. Solo al entrar y al reintentar.
@@ -285,7 +297,8 @@ export default function AdminView() {
             : [...previous, fresh],
         );
       } catch {
-        setGlobalError('El cambio se guardó, pero no se pudo actualizar la vista. Recarga la página.');
+        // No afirma que algo se guardó: quien llama ya informó el resultado de su acción.
+        setGlobalError('No se pudo actualizar la información del restaurante. Recarga la página para ver los últimos cambios.');
       }
     },
     [auth.email, auth.token],

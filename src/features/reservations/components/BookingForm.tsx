@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Calendar, Clock, Users, Check, CheckCircle2 } from "lucide-react";
 import { useLocation } from "react-router-dom";
 import { getRestaurantLayout } from "@/features/restaurants/repository";
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
-import { getNextSlotInTimeZone, getZonedMoment, timeToMinutes, weekdayOf } from "@/lib/date";
+import { getNextReservationSlot, getNextSlotInTimeZone, getZonedMoment, timeToMinutes, weekdayOf } from "@/lib/date";
 import { addReservation, selectTable, setDateTime, setDuration, setGuests, setReservationMethod, setReservationZone } from "../store/reservationsSlice";
 import { isTableReserved } from "../selectors";
 import LoginRequiredModal from "./LoginRequiredModal";
@@ -242,6 +242,20 @@ export default function BookingForm({
       : draft.date === today
         ? 'Ya no quedan horarios para hoy. Elige otra fecha.'
         : `No hay horarios que permitan una reserva de ${draft.durationMinutes} min este día. Prueba con una duración menor u otra fecha.`;
+
+  // El borrador inicial se crea con la fecha y hora del navegador. Con el dispositivo en otra
+  // zona (p. ej. ya es mañana en Madrid) arrancaba en otro día aunque en el restaurante aún
+  // quedaran horarios hoy. Al conocer la zona del restaurante se mueve a su próximo horario,
+  // salvo que la persona ya haya elegido fecha u hora.
+  const adjustedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!timeZone || !restaurantId || draft.restaurantId !== restaurantId || adjustedFor.current === restaurantId) return;
+    adjustedFor.current = restaurantId;
+    const browserDefault = getNextReservationSlot();
+    if (draft.date === browserDefault.date && draft.time === browserDefault.time) {
+      dispatch(setDateTime(getNextSlotInTimeZone(timeZone)));
+    }
+  }, [dispatch, draft.date, draft.restaurantId, draft.time, restaurantId, timeZone]);
 
   // Mantiene el borrador en una fecha y hora válidas. Antes, si la hora guardada no estaba
   // entre las opciones (p. ej. al llegar el horario real), el selector mostraba otra y la

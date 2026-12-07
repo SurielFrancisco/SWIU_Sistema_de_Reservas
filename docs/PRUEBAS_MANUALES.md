@@ -107,7 +107,7 @@ El plano está **bloqueado** por defecto. «Editar plano» activa el modo edici�
   Luego, en A escribe 30 **sin guardar**, cambia a B y pulsa «Guardar».
   **Esperado:** al recargar, A sigue en 20 y B conserva su propio valor.
 - [ ] **B2 [1] Despublicar.** En un restaurante publicado, menú «⋯» → «Despublicar restaurante».
-  **Esperado:** un diálogo explica que sale del catálogo y conserva sus reservas. Al confirmar, pasa a «Borrador» y aparece «Publicar restaurante». Tras recargar sigue en borrador. En una ventana privada, el restaurante ya no aparece en el catálogo.
+  **Esperado:** un diálogo explica que sale del catálogo y conserva sus reservas. Al confirmar, pasa a «Borrador» y aparece «Publicar restaurante». Tras recargar sigue abierto el mismo restaurante (la URL lleva `?restaurante=<id>`) y en borrador. En una ventana privada, el restaurante ya no aparece en el catálogo.
   Pulsa «Publicar restaurante»: **vuelve** a aparecer en el catálogo.
 - [ ] **B3 [6] Botones de publicación.** En un restaurante publicado no existe «Publicar cambios». En uno en borrador, el menú «⋯» no ofrece «Despublicar».
 - [ ] **B4 [11] Sin recargas repetidas.** Con Network filtrado por `restaurants`, cambia varias veces de restaurante en el selector.
@@ -149,7 +149,7 @@ Entra como recepcionista por `/login/admin`, o como admin desde «⋯ → Abrir 
 
 - [ ] **E1 [16] Carga.** Con Slow 3G, abre la recepción.
   **Esperado:** «Cargando recepción…», no «Restaurante no disponible».
-  Con el backend detenido: «No se pudo abrir la recepción», el motivo y «Reintentar». Como admin también aparece «Volver a administración»; como recepcionista no.
+  Con el backend detenido y datos de la sesión (lo normal para el personal): la consola muestra el último plano conocido con el aviso fijo «La información puede no estar actualizada…» y «Reintentar», y la lista dice «No se pudieron cargar las reservas» (no «No hay reservas para hoy»). Sin datos previos (p. ej. como admin, un restaurante creado después de iniciar sesión): «No se pudo abrir la recepción», el motivo y «Reintentar»; para el admin también «Volver a administración».
 - [ ] **E2 [14] Reservas del día.** Ten una reserva para hoy y otra para mañana.
   **Esperado:** se muestran solo las de hoy. Al elegir la fecha de mañana aparecen las de mañana, y «Hoy» regresa. La hora de cada reserva coincide con la hora local del restaurante.
 - [ ] **E3 [15] Formulario de reserva presencial.** Pulsa «Reserva presencial».
@@ -164,7 +164,7 @@ Entra como recepcionista por `/login/admin`, o como admin desde «⋯ → Abrir 
 ## F. Mesero
 
 - [ ] **F1 [16] Carga.** Entra como mesero por `/login/admin` con Slow 3G.
-  **Esperado:** «Cargando vista de mesero…» y después el plano. Con el backend detenido: el motivo del error y «Reintentar».
+  **Esperado:** «Cargando vista de mesero…» y después el plano. Con el backend detenido: el último plano conocido con el aviso fijo «La información puede no estar actualizada…», el motivo y «Reintentar».
 
 ## G. Sesión
 

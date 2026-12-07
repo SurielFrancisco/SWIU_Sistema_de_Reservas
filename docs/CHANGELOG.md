@@ -30,6 +30,12 @@ Agrega una fila a la tabla de la versión activa (o crea una nueva sección si i
 
 | Fecha | Tipo | Área | Descripción | Archivos clave |
 |---|---|---|---|---|
+| 2026-12-06 | `fix` | `booking` | El selector de pisos del plano del cliente pasa a una fila encima del plano (con `aria-pressed`): flotaba sobre él en columna y, con varios pisos, tapaba mesas | `TableMapContainer.tsx` |
+| 2026-12-06 | `fix` | `admin` | El restaurante abierto en el panel se guarda en la URL (`?restaurante=<id>`): al recargar ya no vuelve al primero de la lista | `AdminView.tsx` |
+| 2026-12-06 | `fix` | `reception` | Recepción y mesero muestran un aviso fijo «La información puede no estar actualizada…» con «Reintentar» cuando la carga falla pero hay datos de la sesión; la lista de recepción dice «No se pudieron cargar las reservas» en vez de «No hay reservas para hoy» | `operations/components.tsx`, `ReceptionView.tsx`, `WaiterView.tsx` |
+| 2026-12-06 | `fix` | `admin` | Al guardar el plano sin conexión ya no aparece «El cambio se guardó…»: si nada se guardó no se recarga, y el aviso de recarga fallida no afirma que algo se guardó | `PlanEditor.tsx`, `AdminView.tsx` |
+| 2026-12-06 | `fix` | `booking` | Con el dispositivo en otra zona horaria, el borrador de reserva arranca en el próximo horario del restaurante: la inicialización ya no lo valida con la hora del navegador, que deshacía el ajuste | `BookingForm.tsx`, `reservationsSlice.ts` |
+| 2026-12-06 | `fix` | `admin` | El selector de restaurantes locales ya no devuelve un arreglo nuevo en cada llamada (renders innecesarios y aviso de React-Redux) | `AdminView.tsx` |
 | 2026-12-06 | `fix` | `app` | Al cargar la app se vuelve a validar la sesión y a pedir las reservas del cliente: con el doble montaje de React en desarrollo, un `ref` lo anulaba y «Mis reservas» mostraba la copia vieja del navegador. La sesión solo se cierra con un 401; antes cualquier error (p. ej. un corte de red) la cerraba | `App.tsx` |
 | 2026-12-06 | `fix` | `reservations` | Si la cancelación choca con el estado actual (409, p. ej. ya cancelada en otra pestaña), la lista se actualiza desde la API y el diálogo no ofrece «Reintentar» | `ReservationsList.tsx` |
 | 2026-12-06 | `fix` | `admin` | El horario usa selectores cada 15 min con «24:00 (medianoche)»: el campo de hora del navegador mostraba en blanco un cierre a medianoche y no permitía elegirlo | `AdminView.tsx` |

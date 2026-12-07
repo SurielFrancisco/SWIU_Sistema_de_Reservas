@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Check, UtensilsCrossed, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, UtensilsCrossed, Users, X } from 'lucide-react';
 import { useAppSelector } from '@/app/hooks';
 import BrandLogo from '@/components/BrandLogo';
 import UserMenu from '@/features/auth/components/UserMenu';
@@ -124,6 +124,27 @@ export function UnavailableState({
         )}
       </div>
     </main>
+  );
+}
+
+/**
+ * Aviso fijo cuando la última carga falló pero hay datos anteriores en pantalla (p. ej. el
+ * plano guardado al iniciar sesión). Antes solo salía un aviso temporal y la consola
+ * parecía al día: recepción mostraba «No hay reservas para hoy» con el backend caído.
+ */
+export function StaleDataNotice({ detail, onRetry }: { detail: string; onRetry: () => void }) {
+  return (
+    <p role="alert" className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-red-700">
+      <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+      <span>La información puede no estar actualizada. {detail}</span>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="font-medium underline underline-offset-2 transition-colors hover:text-red-900"
+      >
+        Reintentar
+      </button>
+    </p>
   );
 }
 

@@ -149,22 +149,25 @@ export default function TableMapContainer({
       aria-label="Plano de mesas del restaurante"
       className="w-full h-full min-h-[460px] sm:min-h-[500px] md:min-h-[580px] relative flex flex-col justify-center items-center select-none"
     >
-      {/* Floor Selector (Only visible if > 1 floor) */}
+      {/* Selector de piso (solo con más de uno). Va en una fila encima del plano: antes flotaba
+          sobre él en columna y, con varios pisos, tapaba mesas. */}
       {layout.floors.length > 1 && (
-        <div role="group" aria-label="Seleccionar piso" className="absolute top-3 left-3 sm:top-4 sm:left-4 z-40 bg-white/90 backdrop-blur-md rounded-xl p-1 shadow-sm border border-gray-100 flex flex-col gap-1">
+        <div role="group" aria-label="Seleccionar piso" className="z-40 mb-3 flex w-full flex-wrap gap-1.5">
           {layout.floors.map(floor => (
             <button
               key={floor.id}
+              type="button"
+              aria-pressed={activeFloorId === floor.id}
               onClick={() => {
                 setSelectedFloorId(floor.id);
                 setZoom(1);
                 setPan({ x: 0, y: 0 });
                 dispatch(initializeDraft({ restaurantId: restaurantId!, floorId: floor.id }));
               }}
-              className={`px-3 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-medium rounded-lg transition-all ${
+              className={`rounded-full border px-4 py-1.5 text-xs font-medium transition-colors sm:text-sm ${
                 activeFloorId === floor.id
-                  ? 'bg-brand-primary text-white shadow-md'
-                  : 'text-gray-500 hover:bg-gray-100 hover:text-brand-primary'
+                  ? 'border-brand-primary bg-brand-primary text-white'
+                  : 'border-border bg-white text-gray-600 hover:border-gray-300 hover:text-brand-primary'
               }`}
             >
               {floor.name}

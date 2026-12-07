@@ -1,5 +1,5 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
-import { getLocalDate, getNextReservationSlot } from '@/lib/date';
+import { getNextReservationSlot } from '@/lib/date';
 import type { ReservationDetails, ReservationDraft, ReservationsState } from '../types';
 import type { ReservationMethod } from '@/features/restaurants/types';
 
@@ -33,18 +33,9 @@ const reservationsSlice = createSlice({
       if (state.draft.restaurantId !== action.payload.restaurantId) {
         state.draft = { ...createInitialDraft(), ...action.payload };
       } else {
-        const nextSlot = getNextReservationSlot();
-        const currentStart = new Date(`${state.draft.date}T${state.draft.time}`);
-        const nextStart = new Date(`${nextSlot.date}T${nextSlot.time}`);
-
-        if (Number.isNaN(currentStart.getTime()) || currentStart < new Date()) {
-          state.draft.date = nextSlot.date;
-          state.draft.time = nextSlot.time;
-        } else if (currentStart < nextStart && state.draft.date === getLocalDate()) {
-          state.draft.date = nextSlot.date;
-          state.draft.time = nextSlot.time;
-        }
-
+        // La fecha y la hora no se validan aquí: se hacía con la hora del navegador y, con el
+        // dispositivo en otra zona, se pisaba el ajuste del formulario a la hora del restaurante.
+        // BookingForm mantiene el borrador en un horario válido según la zona del restaurante.
         if (state.draft.floorId !== action.payload.floorId) {
           state.draft.floorId = action.payload.floorId;
           state.draft.selectedTableId = null;

@@ -23,6 +23,7 @@ import {
   FloorTabs,
   LoadingState,
   OperationsHeader,
+  StaleDataNotice,
   PageTitle,
   StatsRow,
   TableStatusPicker,
@@ -149,9 +150,8 @@ export default function ReceptionView() {
       }
     } catch (requestError) {
       if (requestId !== latestRequest.current) return;
-      const message = describeApiError(requestError, 'No se pudo cargar la información del restaurante.');
-      setError(message);
-      setLoadFailure(message);
+      // Se muestra como aviso fijo (StaleDataNotice) o como pantalla de error si no hay datos.
+      setLoadFailure(describeApiError(requestError, 'No se pudo cargar la información del restaurante.'));
     }
   }, [auth.email, auth.token, restaurantId, selectedDate]);
 
@@ -401,6 +401,16 @@ export default function ReceptionView() {
           />
         </div>
 
+        {loadFailure && (
+          <StaleDataNotice
+            detail={loadFailure}
+            onRetry={() => {
+              setLoadFailure('');
+              void loadData();
+            }}
+          />
+        )}
+
         <Notices
           error={error}
           success={actionSuccess}
@@ -487,7 +497,9 @@ export default function ReceptionView() {
           {visibleReservations.length === 0 ? (
             <p className="py-12 text-center text-sm text-gray-500">
               {reservations.length === 0
-                ? isToday
+                ? loadFailure
+                  ? 'No se pudieron cargar las reservas.'
+                  : isToday
                   ? 'No hay reservas para hoy.'
                   : 'No hay reservas para este día.'
                 : 'No hay reservas en esta categoría.'}

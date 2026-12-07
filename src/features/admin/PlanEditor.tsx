@@ -184,7 +184,9 @@ export default function PlanEditor({
       );
     }
     setSaving(false);
-    await onReload();
+    // Si no se guardó nada (p. ej. sin conexión), no hay nada que recargar: la recarga también
+    // fallaría y su aviso taparía el error real.
+    if (failures.length < changeCount) await onReload();
   };
 
   return (
